@@ -785,12 +785,15 @@ def main():
         ]
         if args.static_checks:
             ok = args.static_checks == "success"
+            held = args.static_checks.startswith("not run")
             rule_rows.append(
                 (
                     "static-checks (CPU: test/unit, the SGLang contract)",
-                    PASS if ok else FAIL,
+                    PASS if ok else WARN if held else FAIL,
                     "passed"
                     if ok
+                    else f"{args.static_checks}; `common` ran test/unit on a GPU node"
+                    if held
                     else f"{args.static_checks}: see the `static-checks` job's summary in the run",
                 )
             )

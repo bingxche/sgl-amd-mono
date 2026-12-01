@@ -87,9 +87,11 @@ stopped as not run (⏭️).
 
 `static-checks` runs on every push to a PR, with no label: `cpu-tests.yml`
 triggers on `pull_request` (no secret, a read-only token), and the AMD PR test's
-`static-checks` job waits for that run's verdict on the PR's head. A first-time
-contributor's run waits for a maintainer's approval in the Actions tab, and so does
-the PR test. A model's stages stop at the first that fails; the tests tier stops after
+`static-checks` job waits for that run's verdict on the PR's head. When GitHub holds
+a fork's CPU Tests run for a maintainer's approval, or the head has none (pushed
+before `cpu-tests.yml`), the PR test goes ahead without it: the `run-ci` label
+already says a maintainer read the code, and `common` runs `test/unit` on a GPU node.
+The report shows static-checks as not run. A model's stages stop at the first that fails; the tests tier stops after
 `kernel-tests`. A cluster job of `common` that never ran (Slurm, the node) does not
 stop the models: the job fails, and the model jobs still run.
 

@@ -221,17 +221,28 @@ jobs:
     timeout-minutes: 120
     permissions:
       checks: read
+      actions: read
+    outputs:
+      verdict: ${{ steps.wait.outputs.verdict }}
     steps:
       - name: Wait for the CPU Tests of the PR's head
+        id: wait
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           SHA: ${{ needs.plan.outputs.pr_sha }}
           CHECK: static-checks (unit + sglang contract)
         run: |
-          # the newest run of the check on the head; none yet for 20 minutes means
-          # GitHub holds it (a first-time contributor's run waits for approval) or
-          # the head predates cpu-tests.yml
+          # GitHub holds a fork's CPU Tests run until a maintainer approves it, and a
+          # head pushed before cpu-tests.yml has none. The run-ci label already says a
+          # maintainer read the code, and `common` runs test/unit on a GPU node, so
+          # either way the GPU stages go ahead and the report says it was not run.
+          not_run() {
+            echo "::warning::CPU Tests did not run on ${SHA:0:12} ($1); common runs test/unit on a GPU node"
+            echo "static-checks: not run ($1)" >> "$GITHUB_STEP_SUMMARY"
+            echo "verdict=not run ($1)" >> "$GITHUB_OUTPUT"
+            exit 0
+          }
           for i in $(seq 1 105); do
             got="$(gh api "repos/$REPO/commits/$SHA/check-runs?per_page=100" \
               --jq '[.check_runs[] | select(.name == env.CHECK)] | sort_by(.started_at) | last
@@ -241,12 +252,17 @@ jobs:
             if [[ "$status" == completed ]]; then
               echo "CPU Tests on ${SHA:0:12}: $conclusion ($url)"
               echo "static-checks: $conclusion, [CPU Tests run]($url)" >> "$GITHUB_STEP_SUMMARY"
+              echo "verdict=$conclusion" >> "$GITHUB_OUTPUT"
               [[ "$conclusion" == success ]] && exit 0
               exit 1
             fi
-            if [[ "$status" == none ]] && (( i >= 20 )); then
-              echo "::error::No CPU Tests run on ${SHA:0:12} after 20 minutes. A maintainer approves a first-time contributor's run in the Actions tab; a head older than cpu-tests.yml needs a new push."
-              exit 1
+            if [[ "$status" == none ]]; then
+              held="$(gh api "repos/$REPO/actions/runs?head_sha=$SHA&per_page=50" \
+                --jq '[.workflow_runs[] | select(.path == ".github/workflows/cpu-tests.yml")]
+                      | sort_by(.created_at) | last | if . == null then "-" else "\(.status)/\(.conclusion)" end' \
+                || echo "-")"
+              [[ "$held" == */action_required || "$held" == waiting/* ]] && not_run "awaiting a maintainer's approval"
+              (( i >= 10 )) && not_run "no run on this head"
             fi
             sleep 60
           done
@@ -422,6 +438,7 @@ jobs:
           SHA: ${{ needs.plan.outputs.pr_sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           STATIC: ${{ needs.static-checks.result }}
+          STATIC_VERDICT: ${{ needs.static-checks.outputs.verdict }}
           COMMON: ${{ needs.common.result }}
           COMMON_INFRA: ${{ needs.common.outputs.infra }}
         run: |
@@ -436,7 +453,7 @@ jobs:
             not_run="common-runtime (common) did not pass"
           fi
           python3 harness/scripts/ci/report.py --scope artifacts/scope/scope.json --results results \
-            --run-url "$RUN_URL" --out report.md --static-checks "$STATIC" --not-run "$not_run" \
+            --run-url "$RUN_URL" --out report.md --static-checks "${STATIC_VERDICT:-$STATIC}" --not-run "$not_run" \
             > report.log 2>&1 || rc=$?
           # A crash of report.py itself must still end the pending status.
           if [[ ! -s report.md ]]; then
