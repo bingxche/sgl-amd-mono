@@ -792,7 +792,7 @@ def main():
                     PASS if ok else WARN if held else FAIL,
                     "passed"
                     if ok
-                    else f"{args.static_checks}; `common` ran test/unit on a GPU node"
+                    else f"{args.static_checks}; test/unit is `common`'s on a GPU node"
                     if held
                     else f"{args.static_checks}: see the `static-checks` job's summary in the run",
                 )

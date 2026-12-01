@@ -234,9 +234,11 @@ jobs:
           CHECK: static-checks (unit + sglang contract)
         run: |
           # GitHub holds a fork's CPU Tests run until a maintainer approves it, and a
-          # head pushed before cpu-tests.yml has none. The run-ci label already says a
-          # maintainer read the code, and `common` runs test/unit on a GPU node, so
-          # either way the GPU stages go ahead and the report says it was not run.
+          # head pushed before cpu-tests.yml has none. As before the CPU stage
+          # existed, the run-ci label lets the GPU stages run (`common` runs test/unit
+          # on a GPU node); a held run gets 10 minutes to be approved first, and the
+          # report says static-checks did not run. A CPU Tests run that exists, is
+          # not held and has no static-checks check (a broken workflow) fails.
           not_run() {
             echo "::warning::CPU Tests did not run on ${SHA:0:12} ($1); common runs test/unit on a GPU node"
             echo "static-checks: not run ($1)" >> "$GITHUB_STEP_SUMMARY"
@@ -261,8 +263,16 @@ jobs:
                 --jq '[.workflow_runs[] | select(.path == ".github/workflows/cpu-tests.yml")]
                       | sort_by(.created_at) | last | if . == null then "-" else "\(.status)/\(.conclusion)" end' \
                 || echo "-")"
-              [[ "$held" == */action_required || "$held" == waiting/* ]] && not_run "awaiting a maintainer's approval"
-              (( i >= 10 )) && not_run "no run on this head"
+              case "$held" in
+                */action_required | action_required/* | waiting/*)
+                  (( i >= 10 )) && not_run "awaiting a maintainer's approval" ;;
+                -)
+                  (( i >= 10 )) && not_run "no run on this head" ;;
+                completed/*)
+                  echo "::error::CPU Tests on ${SHA:0:12} ended ($held) without a static-checks check; see its run"
+                  echo "verdict=failure" >> "$GITHUB_OUTPUT"
+                  exit 1 ;;
+              esac
             fi
             sleep 60
           done
