@@ -1,11 +1,11 @@
 """Kimi-K3.1 with --enable-amd-monokernel on MI35x, TP8, with DFLASH.
 
-The server runs up to 4 requests a step: a verify step of one request takes
-Kimi-K3's launches, and one of two to four requests takes the wide launch. The
-startup lines are checked first, because without them every other test could pass
-on the normal path alone. Then the tokens of covered
-steps are scored again by the normal prefill path (KL consistency), and a short
-GSM8K run looks for gross failures.
+The server runs up to 4 requests a step. A verify step of 1 request takes
+Kimi-K3's launches; a verify step of 2 to 4 requests takes the wide launch. The
+startup lines are checked first, because without them every other test could
+pass on the normal path alone. Then the tokens of covered steps are scored again
+by the normal prefill path (KL consistency), and a short GSM8K run looks for
+gross failures.
 
 The kernel checks (``test/kernels``) cover the launches' own outputs; this file
 covers what only a server shows: that the routing is live and that the tokens

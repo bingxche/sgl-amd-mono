@@ -1,9 +1,9 @@
 """The Kimi-K3.1 server the serving tests launch: MI35x, TP8, with DFLASH.
 
 The checkpoint is moonshotai/Kimi-K3.1-Pro (MXFP4 experts) and the draft is
-RadixArk's DFlash2 MLA draft. The recipe runs up to 4 requests a step: a verify
-step of one request takes Kimi-K3's launches (the narrow path), and one of two
-to four requests takes the wide KDA launch.
+RadixArk's DFlash2 MLA draft. The recipe runs up to 4 requests a step. A verify
+step of 1 request takes Kimi-K3's launches (the narrow path); a verify step of
+2 to 4 requests takes the wide KDA launch.
 """
 
 import os
