@@ -391,7 +391,6 @@ class FlashLayerOp:
                 raise RuntimeError(
                     "a graph captured a step whose inputs no eager step used first"
                 )
-            self.captured.add(host)
             return tab
         if tab is None:
             rows = STEP_TAB.index("n_rows")

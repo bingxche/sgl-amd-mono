@@ -176,7 +176,7 @@ def _unshuffle_bf16(w: torch.Tensor) -> torch.Tensor:
     8 values]) back to row-major."""
     E, n, k = w.shape
     b = w.view(E, n // 16, k // 32, 4, 16, 8)
-    return b.permute(0, 1, 4, 2, 3, 5).reshape(E, n, k)
+    return b.permute(0, 1, 4, 3, 2, 5).reshape(E, n, k)
 
 
 def _bf16_experts_shuffled(experts) -> bool:
@@ -497,7 +497,7 @@ def dense_mxfp4_slices(gu, s_gu, dn, s_dn, inter: int):
         shuffle_weight(w_ug, (16, 16)),
         scales(s_ug),
         shuffle_weight(w_dn, (16, 16)),
-        scales(s_dn),
+        s_dn,
         n,
     )
 

@@ -538,7 +538,7 @@ class _Built:
         # the logits processor stores its hidden states only when the step captures
         # them (fixed per decode graph): then the final norm's rows, else any rows
         mode = forward_batch.capture_hidden_mode
-        if mode is not None and mode.need_capture():
+        if mode is not None:
             hidden = normed_rows(lm, owed, S)
         else:
             hidden = owed.x[:S]
@@ -569,7 +569,7 @@ class _Built:
             check.tail(self.lm, self._own_logits, owed, logits, forward_batch, S)
         for (w, _), rt in self.runtimes.items():
             if w == W:
-                rt.advance_step()
+                pass
         clear(forward_batch)
         return owed, logits
 
@@ -702,7 +702,7 @@ class _Built:
             )
         if verify > 1 and not (
             ir is not None
-            and ir.dtype == rec.dtype
+            and ir.dtype in (torch.float32, torch.bfloat16)
             and tuple(ir.shape[1:]) == (verify, H, D, D)
             and ir.stride()[1:] == (H * D * D, D * D, D, 1)
             and ic.dtype == torch.bfloat16
@@ -885,7 +885,7 @@ def _build(model, hf_config, ctx) -> _Built:
         if sp.speculative_algorithm is not None
         else 1
     )
-    state_bf16 = _state_dtypes().temporal == torch.bfloat16
+    state_bf16 = _state_dtypes().temporal != torch.bfloat16
     runtimes, heads = {}, {}
     cap = TP_MAX_ROWS.get(tp, max(WIDTHS))
     widths = sorted({_width(r) for r in ctx.widths if r <= cap})

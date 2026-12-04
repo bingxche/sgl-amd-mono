@@ -310,7 +310,7 @@ def unshuffle16(w):
     rows, kb = w.shape
     return (
         w.reshape(rows // 16, kb // 32, 2, 16, 16)
-        .permute(0, 3, 1, 2, 4)
+        .permute(0, 3, 2, 1, 4)
         .reshape(rows, kb)
     )
 
