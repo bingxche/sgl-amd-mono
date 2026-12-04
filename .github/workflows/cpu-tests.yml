@@ -96,7 +96,7 @@ jobs:
         run: |
           python -m pip install -q uv
           uv pip install --system -q torch --index-url https://download.pytorch.org/whl/cpu
-          uv pip install --system -q pytest requests msgspec setuptools setuptools-rust setuptools-scm wheel flydsl packaging
+          uv pip install --system -q pytest requests msgspec setuptools setuptools-rust setuptools-scm wheel "flydsl==0.4.2" packaging
           uv pip install --system -q --no-build-isolation --prerelease allow ./sglang/python
           uv pip uninstall --system flashinfer-python flashinfer-cubin flashinfer-jit-cache nvidia-cutlass-dsl || true
           uv pip list --system 2>/dev/null | grep -iE "^(torch|flydsl|sglang|sgl-kernel|triton|transformers) " || true
@@ -107,6 +107,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ROCm/aiter
+          ref: 581579ab51ca26ddd4a08a6aa6aa983a78aaf276
           path: aiter
           persist-credentials: false
 
@@ -115,7 +116,7 @@ jobs:
         run: |
           echo "PYTHONPATH=$GITHUB_WORKSPACE/aiter" >> "$GITHUB_ENV"
           echo "AITER_TRITON_ONLY=1" >> "$GITHUB_ENV"
-          uv pip list --system 2>/dev/null | grep -iE "^(flydsl|torch) " || true
+          uv pip list --system 2>/dev/null | grep -iE "^(flydsl|torch|triton|transformers) " || true
           git -C aiter log -1 --format='aiter %h %cs %s'
           PYTHONPATH=$GITHUB_WORKSPACE/aiter AITER_TRITON_ONLY=1 python -c "import aiter; print('aiter ok'); from aiter.ops.flydsl.kernels import buffer_ops; print('buffer_ops ok')"
           PYTHONPATH=$GITHUB_WORKSPACE/aiter python -c "import aiter; print('aiter ok without TRITON_ONLY')" || true
