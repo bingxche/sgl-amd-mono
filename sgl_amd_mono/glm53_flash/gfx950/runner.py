@@ -457,7 +457,7 @@ class FlashLayerOp:
             n = step["ids"].shape[0] if self.embedding is not None else S
             _check("state_idx", state_idx, (n,), torch.int32)
             k = self.kda
-            rec_dtype = torch.bfloat16 if self.rt.key.state_bf16 else torch.float32
+            rec_dtype = torch.float32 if self.rt.key.state_bf16 else torch.bfloat16
             if state.rec_state.dtype != rec_dtype:
                 raise ValueError(
                     f"this launch was built for a {rec_dtype} KDA state, got "
