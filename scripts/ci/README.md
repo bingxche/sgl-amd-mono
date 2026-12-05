@@ -135,17 +135,71 @@ Weekly CI (Saturdays) = nightly + the models marked weekly + server-speed + serv
   Kimi-K3 run only when dispatched with `models`.
 
 The PR test sets the `AMD PR test` status on the PR's head commit and keeps one PR
-comment up to date with the report. Each job's logs are in the run's
-`mono-ci-<model>` artifact, named after the check (`server-tests.log`,
-`kernel-tests.xml`, `server-speed-on.log`, `server-accuracy-on-gsm8k.log`), next to
-`result.json`, whose `checks`
-has each check's state, detail and seconds, and `versions` what the job ran on:
-the image, the node, the commits of SGLang, sgl-amd-mono (the PR's or main's, its
-base, the one baked into the image) and AITER, and the versions of AITER, FlyDSL,
-torch, triton, transformers, Python and ROCm (`?` for one it cannot read). The job
-log prints them before its checks and the report shows them above each job's
-table, so a red run can be compared with a green one. The nightly writes its report to the
-run's summary.
+comment up to date with the report; the nightly writes its report to the run's
+summary. Each job's logs are in the run's `mono-ci-<model>` artifact, named after
+the check (`server-tests.log`, `kernel-tests.xml`, `server-speed-on.log`,
+`server-accuracy-on-gsm8k.log`), next to `result.json`, whose `checks` has each
+check's state, detail and seconds.
+
+### The report
+
+Top to bottom: the verdict; one table of every check item (a row a job, then the
+PR's own checks: CODEOWNERS, Doc, New model); **Env**, once and folded; each job's
+checks. A failed job's row names its first failed check and the assertion that
+failed. Env is what the run ran on, read once by each job at its start
+(`result.json["versions"]`; `?` for what it cannot read) and printed in its log: the
+sgl-amd-mono commits (tested, the speed baseline, the one baked into the image),
+SGLang and its image, AITER, FlyDSL, torch, triton, transformers, Python, ROCm and
+the GPU driver, so a red run can be compared with a green one. A job shows Env
+fields of its own only where they differ from the report's. A real one:
+
+```markdown
+## AMD PR test: ❌ fail
+
+[Run](https://github.com/sgl-project/sgl-amd-mono/actions/runs/47396713586)
+
+| | Check item | Result |
+|---|---|---|
+| ✅ pass | `test (common)` | 1 check passed |
+| ❌ fail | `test (glm53_flash)` | `server-tests` failed: `TestMonokernelCheck::test_each_covered_layer_within_its_numerics`: monokernel check violation: layer 21 kda.streams.cosine = 0.947038, bound 0.95 |
+| ✅ pass | PR check: CODEOWNERS | not modified |
+| ✅ pass | PR check: Doc | no model package changed |
+| ✅ pass | PR check: New model | every changed model package is in the CI |
+
+<details><summary>Env</summary>
+
+| | |
+|---|---|
+| sgl-amd-mono, PR head (tested) | `2bd4024 (2026-12-05)` |
+| sgl-amd-mono, main (speed baseline) | `4a15040 (2026-12-03)` |
+| sgl-amd-mono, baked into the image (replaced by PR head) | `b444319 (2026-12-03)` |
+| SGLang | `9e29fd260f (2026-12-04)` |
+| SGLang image | `rocm/sgl-dev:v1.0.0-rocm10-mi35x-20261204` |
+| AITER | `09497204a (2026-11-21), 0.1.30.dev314+g09497204a.d20261204` |
+| FlyDSL | `0.5.0` |
+| torch | `2.11.0+rocm10.0.0` |
+| triton | `3.9.0+gitb7ddcf86` |
+| transformers | `5.19.0` |
+| Python | `3.12.3` |
+| ROCm | `10.0.0` |
+| amdgpu driver | `6.16.13` |
+
+</details>
+
+### test (common) · node v3-123
+
+| | Check | Result | Time |
+|---|---|---|---|
+| ✅ pass | `kernel-tests` | 11 passed (test_compiled_dispatch.py, test_guard_hip.py, test_guard_multi_rank.py) | 2 min |
+
+### test (glm53_flash) · node v3-060
+
+| | Check | Result | Time |
+|---|---|---|---|
+| ✅ pass | `server-startup` | TP4: 8 requests answered; `monokernel glm53_flash_hip on gfx950 runs decode steps of batch size [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16] (16 of 22 captured decode graphs); every other step runs the standard path` | 5 min |
+| ❌ fail | `server-tests` | 4 passed, **1 failed**; first: `TestMonokernelCheck::test_each_covered_layer_within_its_numerics`: monokernel check violation: layer 21 kda.streams.cosine = 0.947038, bound 0.95 (test_glm53_flash_server.py) | 13 min |
+| ⏭️ not run | `kernel-tests`, `kernel-speed`, `server-speed`, `server-accuracy` | `server-tests` failed | – |
+```
 
 The PR test's GPU jobs share the two runners with the nightly and with each
 other, so a run can wait hours for one. While it waits or runs, its pending

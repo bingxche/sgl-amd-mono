@@ -12,8 +12,8 @@ PR test stops at its first failed check (the ones after it are not run); the
 nightly and weekly run them all. ``result.json`` (rewritten after each check) has
 ``checks``: {check: {state, detail, seconds}}, which report.py prints, and
 ``logs/`` each check's logs under its name. The job first prints what it runs on
-(``versions``: the image, SGLang, sgl-amd-mono, AITER, FlyDSL, torch, ROCm ...)
-and keeps it in ``result.json``, so a red run can be compared with a green one.
+(Env: the image, SGLang, sgl-amd-mono, AITER, FlyDSL, torch, ROCm ...) and keeps
+it in ``result.json`` (``versions``), so a red run can be compared with a green one.
 
 Each checkout is installed in turn over the image's sgl-amd-mono (editable), and
 every server takes the PR's recipe (``test/e2e``), so the sides of a comparison
@@ -185,6 +185,25 @@ def versions(pr, base, mode):
     )
 
 
+def failure_reason(el):
+    """Why a test failed, in one line, from its junit ``<failure>``/``<error>``
+    element: the assertion it failed on, not an exception that wraps it. The
+    traceback's first ``E`` block is the innermost error; a unittest assertion
+    ends with the test's own message after " : "."""
+    block = []
+    for line in (el.text or "").splitlines():
+        if line.startswith("E "):
+            block.append(line[1:].strip())
+        elif block:
+            break
+    block = [x for x in block if x]
+    if not block:
+        return " ".join((el.get("message") or el.tag).split())[:300]
+    if block[0].startswith("AssertionError") and " : " in block[-1]:
+        return block[-1].rsplit(" : ", 1)[1][:300]
+    return block[0][:300]
+
+
 class Run:
     def __init__(self, args):
         self.args = args
@@ -308,7 +327,7 @@ class Run:
             timeout=timeout,
         )
         counts = {"passed": 0, "failed": 0, "skipped": 0, "rc": rc}
-        sigs = {}
+        sigs, whys = {}, {}
         if xml.exists():
             # one state per test id: a test that fails and then errors in its
             # teardown has two <testcase> entries, and counts once, as failed,
@@ -320,6 +339,7 @@ class Run:
                 if bad:
                     state[tid] = "failed"
                     sigs.setdefault(tid, failure_signature(bad[0], src))
+                    whys.setdefault(tid, failure_reason(bad[0]))
                 elif any(c.tag == "skipped" for c in case):
                     state.setdefault(tid, "skipped")
                 else:
@@ -330,6 +350,7 @@ class Run:
             # every failure by id and how it failed: the report quotes the first
             counts["failed_ids"] = sorted(sigs)
             counts["failed_msgs"] = sigs
+            counts["failed_why"] = whys
         elif rc:
             counts["failed"] = 1  # collection or the run itself failed
         if rc == 124:
@@ -694,8 +715,8 @@ class Run:
             self.result["versions"] = versions(a.pr, a.base, a.mode)
         except Exception as e:  # never the job's failure
             self.result["versions"] = {}
-            self.log(f"versions not read: {type(e).__name__}: {e}")
-        self.log("versions:")
+            self.log(f"Env not read: {type(e).__name__}: {e}")
+        self.log("Env:")
         for name, value in self.result["versions"].items():
             self.log(f"  {name}: {value}")
         self.save()
@@ -742,8 +763,9 @@ class Run:
         os.environ["SGLANG_AMD_MONO_CACHE_DIR"] = (
             "/tmp/sgl-amd-mono-cache-image-baked-mono"
         )
-        versions = self.result.get("versions", {})
-        return src, versions.get("sgl-amd-mono baked into the image", "?")
+        read = self.result.get("versions", {}).get("sgl-amd-mono baked into the image")
+        # "sha date", without the commit's title
+        return src, " ".join((read or "?").split()[:2])
 
     def image_baked_mono_contract_test(self, why):
         """The image's sgl-amd-mono: its contract test, every SGLang name it reads."""
@@ -787,7 +809,7 @@ class Run:
         if why:
             return WARN, f"not run: {why}"
         state, text = self.startup("server-startup")
-        return state, f"TP{self.m.get('tp')} on {self.result['node']}: {text}"
+        return state, f"TP{self.m.get('tp')}: {text}"
 
     def server_tests(self, why):
         """The model's server tests in one run. The PR test's stops at the first

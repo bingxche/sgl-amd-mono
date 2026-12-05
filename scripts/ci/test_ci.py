@@ -10,6 +10,7 @@ import json
 import os
 import re
 import types
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import cpu_result
@@ -261,11 +262,80 @@ def test_report_is_one_table_a_job_one_row_a_check(tmp_path, monkeypatch, run, f
     assert set(json.loads((m.run.out / "result.json").read_text())["checks"]) <= set(
         CHECKS
     )
-    state, text = report.job_section(MODEL, report.load(tmp_path / "out", MODEL))
+    r = report.load(tmp_path / "out", MODEL)
+    state, summary = report.job_summary(MODEL, r)
     assert state == (report.FAIL if fail else report.PASS)
+    text = report.job_section(MODEL, r, env=report.env_rows(r))
     assert text.count("| | Check | Result | Time |") == 1
-    rows = re.findall(r"^\| [^|]+ \| `([^`]+)` \|", text, re.M)
-    assert rows == checks and set(rows) <= set(CHECKS)
+    # one row a check; the checks a failure kept from running share a row
+    rows = re.findall(r"^\| [^|]+ \| (`[^|]+`) \|", text, re.M)
+    assert re.findall(r"`([^`]+)`", " ".join(rows)) == checks
+    if fail:
+        assert summary.startswith("`server-tests` failed: `TestA::test_a`: boom")
+        assert len(rows) == checks.index("server-tests") + 2
+
+
+def test_the_report_has_the_results_first_and_the_env_once(tmp_path, monkeypatch):
+    for model in ("common", MODEL):
+        Mocked(
+            tmp_path, monkeypatch, model, "pr", checks_for(model), fail={"server-tests"}
+        )
+    jobs = [
+        (k, report.load(tmp_path / "out", k), "requested") for k in ("common", MODEL)
+    ]
+    rules = [
+        ("PR check: CODEOWNERS", report.FAIL, "x"),
+        ("PR check: Doc", report.WARN, "y"),
+    ]
+    state, text = report.report("AMD PR test", "https://run", jobs, rule_rows=rules)
+    assert state == report.FAIL
+    order = [
+        text.index(x)
+        for x in (
+            "## AMD PR test: ❌ fail",
+            "[Run](https://run)",
+            "| | Check item | Result |",
+            "| ✅ pass | `test (common)` | 1 check passed |",
+            f"| ❌ fail | `test ({MODEL})` | `server-tests` failed:",
+            "| ❌ fail | PR check: CODEOWNERS | x |",
+            "| ⚠️ warn | PR check: Doc | y |",
+            "<details><summary>Env</summary>",
+            "### test (common) · node n",
+            f"### test ({MODEL}) · node n",
+        )
+    ]
+    assert order == sorted(order)
+    assert text.count("<details><summary>Env</summary>") == 1
+    assert "| sgl-amd-mono, PR head (tested) | `def5678 (2026-12-02)` |" in text
+    assert "Runs because" not in text and "Env differs" not in text
+    # a job whose Env differs says where, and no more
+    jobs[1][1]["versions"] = {**VERSIONS, "torch": "3.0"}
+    assert "Env differs here: torch `3.0`" in report.report("t", "", jobs)[1]
+
+
+def test_a_failed_test_is_named_by_its_own_assertion():
+    el = ET.fromstring(
+        '<failure message="Exception: retry() exceed maximum number of retries.">'
+        "test/e2e/test_x_server.py:219: in _check\n"
+        "    test.assertEqual(violations, [], msg)\n"
+        "E   AssertionError: Lists differ: ['check violation: layer 2[35 chars].95'] != []\n"
+        "E   \n"
+        "E   - ['check violation: layer 21 cosine = 0.947, bound '\n"
+        "E   -  '0.95'] : check violation: layer 21 cosine = 0.947, bound 0.95\n"
+        "\nDuring handling of the above exception, another exception occurred:\n"
+        "E                   Exception: retry() exceed maximum number of retries.\n"
+        "</failure>"
+    )
+    why = "check violation: layer 21 cosine = 0.947, bound 0.95"
+    assert run_model.failure_reason(el) == why
+    plain = ET.fromstring(
+        '<failure message="m">x\nE   ValueError: bad shape\n</failure>'
+    )
+    assert run_model.failure_reason(plain) == "ValueError: bad shape"
+    assert (
+        run_model.failure_reason(ET.fromstring('<error message="no  text"/>'))
+        == "no text"
+    )
 
 
 def test_a_speed_loss_fails_a_pr_at_a_gate_concurrency_alone():
@@ -343,10 +413,11 @@ def test_a_job_reports_the_versions_it_ran_on(tmp_path, monkeypatch):
         tmp_path, monkeypatch, "common", "nightly", checks_for("common", "nightly")
     )
     assert json.loads((m.run.out / "result.json").read_text())["versions"] == VERSIONS
-    _, text = report.job_section("common", report.load(tmp_path / "out", "common"))
-    head, _, folded = text.partition("<details><summary>Versions</summary>")
-    assert all(f"{k} `{v}`" in head for k, v in list(VERSIONS.items())[:2])
-    assert all(f"{k} `{v}`" in folded for k, v in VERSIONS.items())
+    # a job's own summary has its Env block: commits as "sha (date)", no titles
+    text = report.job_section("common", report.load(tmp_path / "out", "common"))
+    assert text.startswith("### nightly (common) · node n\n")
+    assert "| sgl-amd-mono, main (tested) | `def5678 (2026-12-02)` |" in text
+    assert "| SGLang | `abc1234 (2026-12-01)` |" in text and "| torch | `2.9` |" in text
     # the real one, where nothing can be read: every entry a string, no error
     monkeypatch.undo()
     real = run_model.versions(tmp_path / "none", tmp_path / "none", "pr")
@@ -356,12 +427,13 @@ def test_a_job_reports_the_versions_it_ran_on(tmp_path, monkeypatch):
 
 
 def test_a_job_that_never_finished_or_ran_no_check_fails(tmp_path):
-    assert report.job_section(MODEL, report.load(tmp_path, MODEL))[0] == report.FAIL
+    assert report.job_summary(MODEL, report.load(tmp_path, MODEL))[0] == report.FAIL
     (tmp_path / MODEL).mkdir()
     for result in ('{"checks": {}}', '{"checks": {}, "finished": "now"}'):
         (tmp_path / MODEL / "result.json").write_text(result)
-        state, _ = report.job_section(MODEL, report.load(tmp_path, MODEL))
-        assert state == report.FAIL
+        r = report.load(tmp_path, MODEL)
+        assert report.job_summary(MODEL, r)[0] == report.FAIL
+        assert "❌" in report.job_section(MODEL, r)
 
 
 def test_a_test_run_that_only_skips_is_not_a_failure():

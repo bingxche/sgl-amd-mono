@@ -6,7 +6,9 @@ one table a job, one row a check (``models.CHECKS``).
     python scripts/ci/report.py --nightly --results results/ --out report.md
 
 run_model.py calls the ``*_result`` functions as each check ends and keeps their
-verdict in ``result.json["checks"]``; the report prints those rows. Exits 1 when a
+verdict in ``result.json["checks"]``; the report prints those rows: the verdict,
+one table of every check item (a row a job), what the run ran on (Env, once), then
+each job's checks. Exits 1 when a
 check fails. A check that could not run here (no checkpoint on the CI nodes, a
 gated dataset) is a warning: its numbers come from the author, as the PR review
 guideline asks until the CI covers them.
@@ -19,6 +21,7 @@ benchmarks only warn.
 
 import argparse
 import json
+import re
 import sys
 from math import comb
 from pathlib import Path
@@ -39,8 +42,6 @@ PASS, WARN, FAIL = "pass", "warn", "fail"
 # a check an earlier check's failure stopped (the PR test), or a job that never
 # started: no verdict of its own
 NOT_RUN = "not_run"
-# shown for the reviewer, no verdict: the measured speed gain of a [Perf] PR
-INFO = "info"
 # a check with nothing to run for this model (no server tests, no kernel tests)
 SKIP = "skip"
 
@@ -49,7 +50,6 @@ ICON = {
     WARN: "⚠️ warn",
     FAIL: "❌ fail",
     NOT_RUN: "⏭️ not run",
-    INFO: "ℹ️ info",
     SKIP: "➖ skip",
 }
 MARKER = "<!-- sgl-amd-mono-ci -->"
@@ -233,8 +233,8 @@ def tests_result(r, name):
         s += f", **{c['failed']} failed**" + (
             " (timed out)" if c.get("timeout") else ""
         )
-        for i in (c.get("failed_ids") or [])[:1]:
-            s += f"; first: `{i}`: {(c.get('failed_msgs') or {}).get(i, '')[:300]}"
+        if why := first_failure(c):
+            s += f"; first: {why}"
     elif not (c["passed"] or c["skipped"]) and c.get("rc") == 5:
         # every file was there, and the selection ran nothing: a renamed test
         state, s = FAIL, "no test selected"
@@ -246,42 +246,137 @@ def tests_result(r, name):
     return state, s + (f" ({', '.join(files)})" if files else "")
 
 
-def job_section(key, r, why=""):
-    """A job's part of the report: (state, text). One table, one row for each check
-    the job was given (``result.json["checks"]``), in the order they ran. ``why``:
-    why the PR runs the model, and what its check list leaves out (scope.py)."""
-    title = f"### {r.get('name') or MODELS.get(key, {}).get('name', key)} (`{key}`)"
+def first_failure(c):
+    """A pytest run's first failed test and why: "`Class::test`: its assertion"."""
+    for i in (c.get("failed_ids") or [])[:1]:
+        why = (c.get("failed_why") or c.get("failed_msgs") or {}).get(i, "")
+        return f"`{i.rsplit('.', 1)[-1]}`: {why[:300]}"
+    return ""
+
+
+# What a job ran on (``result.json["versions"]``, run_model.versions): (the key, its
+# label in a PR test, its label in the nightly and weekly), in the order shown.
+ENV = [
+    ("sgl-amd-mono", "sgl-amd-mono, PR head (tested)", "sgl-amd-mono, main (tested)"),
+    ("sgl-amd-mono base", "sgl-amd-mono, main (speed baseline)", None),
+    (
+        "sgl-amd-mono baked into the image",
+        "sgl-amd-mono, baked into the image (replaced by PR head)",
+        "sgl-amd-mono, baked into the image (tested by the image-baked-mono checks)",
+    ),
+    *((k, k, k) for k in ("SGLang", "SGLang image", "AITER", "FlyDSL", "torch")),
+    *((k, k, k) for k in ("triton", "transformers", "Python", "ROCm", "amdgpu driver")),
+]
+COMMIT = re.compile(r"([0-9a-f]{7,40}) (\d{4}-\d{2}-\d{2})\b")
+
+
+def env_rows(r):
+    """[(label, value)] of a job's versions: a commit as "sha (date)", without its
+    title; an installed version as it is."""
+    v, pr = r.get("versions", {}), r.get("mode", "pr") == "pr"
+    rows = []
+    for key, in_pr, on_main in ENV:
+        label, value = (in_pr if pr else on_main), str(v.get(key, ""))
+        if not (label and value):
+            continue
+        if hit := COMMIT.match(value):
+            value = f"{hit[1]} ({hit[2]})"
+        elif hit := COMMIT.search(value):  # "version (sha date title)": AITER, FlyDSL
+            value = f"{hit[1]} ({hit[2]}), {value.split(' (')[0]}"
+        rows.append((label, value.replace("`", "'")))
+    return rows
+
+
+def env_block(rows):
+    """The Env block: one table, folded."""
+    if not rows:
+        return []
+    table = [f"| {label} | `{value}` |" for label, value in rows]
+    return [
+        "<details><summary>Env</summary>",
+        "",
+        "| | |",
+        "|---|---|",
+        *table,
+        "",
+        "</details>",
+        "",
+    ]
+
+
+def job_name(key, r, run="test"):
+    """The job's name in the workflow: ``test (glm53)``, ``nightly (glm53)``."""
+    mode = r.get("mode")
+    return f"{mode if mode in ('nightly', 'weekly') else run} ({key})"
+
+
+def job_summary(key, r):
+    """A job's row of the result table: (state, text). A failed job names its first
+    failed check and why."""
+    if r.get("not_run"):
+        return FAIL, f"not run: {r['not_run']}"
+    checks = r.get("checks", {})
+    for name, c in checks.items():
+        if c["state"] == FAIL:
+            why = first_failure(r.get("tests", {}).get(name, {})) or c.get("detail", "")
+            return FAIL, f"`{name}` failed: {why[:300]}"
+    if r.get("error") or not checks:
+        return FAIL, r.get("error") or "the job ran no check"
+    done = [c for c in checks.values() if c["state"] in (PASS, WARN)]
+    warned = [n for n, c in checks.items() if c["state"] == WARN]
+    passed = len(done) - len(warned)
+    text = f"{passed} check{'s' * (passed != 1)} passed"
+    if warned:
+        return WARN, f"{text}; warnings: {', '.join(f'`{n}`' for n in warned)}"
+    return PASS, text
+
+
+def job_section(key, r, why="", env=None, run="test"):
+    """A job's detail: its name and node, then one table, one row for each check the
+    job was given (``result.json["checks"]``), in the order they ran. ``why``: why
+    the PR runs the model (scope.py), shown when it says something. ``env``: the
+    report's Env rows; the job shows only where it differs. Without ``env`` (a
+    job's own summary) it shows its whole Env block."""
+    node = "-".join(str(r.get("node", "")).split("-")[-2:])
+    lines = [f"### {job_name(key, r, run)}" + (f" · node {node}" if node else ""), ""]
     if r.get("not_run"):
         # `common` failed, or the CPU unit tests had: this one never started
-        return NOT_RUN, f"{title}\n\n⏭️ Not run: {r['not_run']}."
-    checks = r.get("checks", {})
-    lines = [title, ""]
-    if why:
+        return "\n".join([*lines, f"⏭️ Not run: {r['not_run']}."])
+    if why and why not in ("requested", "every PR runs it before its models"):
         lines += [f"Runs because {why}.", ""]
-    elif r.get("mode") == "nightly" and "server-startup" in checks:
-        left_out = [c for c in ("server-speed", "server-accuracy") if c not in checks]
-        if left_out:
-            lines += [
-                f"The nightly does not run {' or '.join(left_out)}. Those run on "
-                "every PR that changes this model, and on main every Saturday "
-                "(the weekly run).",
-                "",
-            ]
-    lines += versions_block(r)
-    states = [c["state"] for c in checks.values()]
-    if not (checks or r.get("error")):
-        r = {**r, "error": "the job ran no check"}
-    if r.get("error"):
-        states.append(FAIL)
-        lines += [f"❌ {r['error']}", ""]
+    if str(r.get("baseline", "")).startswith("monokernels off"):
+        lines += [f"Speed baseline: {r['baseline']}.", ""]
+    mine = env_rows(r)
+    if env is None:
+        lines += env_block(mine)
+    elif differs := [x for x in mine if x not in env]:
+        lines += [
+            "Env differs here: "
+            + " · ".join(f"{label} `{value}`" for label, value in differs),
+            "",
+        ]
+    checks = r.get("checks", {})
+    if r.get("error") or not checks:
+        lines += [f"❌ {r.get('error') or 'the job ran no check'}", ""]
     if checks:
         lines += ["| | Check | Result | Time |", "|---|---|---|---|"]
-    for name, c in checks.items():
-        secs = c.get("seconds")
-        lines.append(
-            f"| {ICON[c['state']]} | `{name}` | {_cell(c.get('detail', ''))} "
-            f"| {f'{max(1, round(secs / 60))} min' if secs is not None else '–'} |"
-        )
+    skipped = []  # consecutive checks an earlier failure kept from running: one row
+    for name, c in [*checks.items(), (None, None)]:
+        if c and c["state"] == NOT_RUN:
+            skipped.append((name, c))
+            continue
+        if skipped:
+            names = ", ".join(f"`{n}`" for n, _ in skipped)
+            lines.append(
+                f"| {ICON[NOT_RUN]} | {names} | {_cell(skipped[0][1].get('detail', ''))} | – |"
+            )
+            skipped = []
+        if c:
+            secs = c.get("seconds")
+            lines.append(
+                f"| {ICON[c['state']]} | `{name}` | {_cell(c.get('detail', ''))} "
+                f"| {f'{max(1, round(secs / 60))} min' if secs is not None else '–'} |"
+            )
     if r.get("mode") == "weekly":
         off = r.get("accuracy", {}).get("off", {})
         floors = {
@@ -327,25 +422,27 @@ def job_section(key, r, why=""):
                 "```",
                 "</details>",
             ]
-    return worst(*states), "\n".join(lines)
+    return "\n".join(lines)
 
 
-def versions_block(r):
-    """What the job ran on (``result.json["versions"]``): the node and the SGLang
-    and sgl-amd-mono commits in sight, the rest folded. A job that ended before
-    it read them still shows its node."""
-    v = {k: str(x).replace("`", "'") for k, x in r.get("versions", {}).items()}
-    about = [f"Node `{v.get('node') or r.get('node', '?')}`"]
-    about += [f"{k} `{v[k]}`" for k in ("SGLang", "sgl-amd-mono") if k in v]
-    if r.get("baseline"):
-        about.append(f"speed baseline: {r['baseline']}")
-    if not (v or "node" in r):
-        return []
-    lines = [" · ".join(about), ""]
-    if v:
-        folded = " · ".join(f"{k} `{x}`" for k, x in v.items())
-        lines += [f"<details><summary>Versions</summary>\n\n{folded}\n\n</details>", ""]
-    return lines
+def report(title, run_url, jobs, rule_rows=(), run="test", notes=()):
+    """The whole report: (state, markdown). The verdict, one table of every check
+    item (a row a job, then the PR's own checks), the Env block once, then each
+    job's detail. ``jobs``: [(key, result, why)]."""
+    rows = [(f"`{job_name(k, r, run)}`", *job_summary(k, r)) for k, r, _ in jobs]
+    rows += rule_rows
+    overall = worst(*(s for _, s, _ in rows))
+    # the Env of the first job that read it; a job shows where its own differs
+    env = next((e for _, r, _ in jobs if (e := env_rows(r))), [])
+    lines = [MARKER, f"## {title}: {ICON[overall]}", ""]
+    if run_url:
+        lines += [f"[Run]({run_url})", ""]
+    lines += ["| | Check item | Result |", "|---|---|---|"]
+    lines += [f"| {ICON[s]} | {n} | {_cell(t)} |" for n, s, t in rows]
+    lines += ["", *env_block(env), *notes]
+    for key, r, why in jobs:
+        lines += [job_section(key, r, why, env, run), ""]
+    return overall, "\n".join(lines).rstrip("\n") + "\n"
 
 
 def _cell(text):
@@ -420,11 +517,10 @@ def main():
     results = Path(args.results)
 
     if args.model:
-        state, text = job_section(args.model, load(results, args.model))
-        print(text)
-        sys.exit(1 if state == FAIL else 0)
+        r = load(results, args.model)
+        print(job_section(args.model, r))
+        sys.exit(1 if job_summary(args.model, r)[0] == FAIL else 0)
 
-    run = f" · [run]({args.run_url})" if args.run_url else ""
     if args.nightly:
         found = (
             {p.name for p in results.iterdir() if p.is_dir()}
@@ -432,88 +528,53 @@ def main():
             else set()
         )
         keys = sorted(found | {k for k in args.expect.split(",") if k})
-        states, sections = [], []
-        for key in keys:
-            s, text = job_section(key, load(results, key))
-            states.append(s)
-            sections.append(text)
-        overall = worst(*states)
-        head = [
-            MARKER,
-            f"## {args.title}: {ICON[overall]}",
-            "",
-            f"Models: {', '.join(f'`{k}`' for k in keys)}{run}",
-        ]
+        jobs = [(k, load(results, k), "") for k in keys]
+        # (a result names its run; a run without one is the nightly)
+        run = next((r["mode"] for _, r, _ in jobs if r.get("mode")), "nightly")
+        notes = []
+        if not any("server-speed" in r.get("checks", {}) for _, r, _ in jobs):
+            notes = [
+                "The nightly does not run `server-speed` or `server-accuracy`. Those "
+                "run on every PR that changes a model, and on main every Saturday "
+                "(the weekly run).",
+                "",
+            ]
+        overall, text = report(args.title, args.run_url, jobs, run=run, notes=notes)
     else:
         scope = json.loads(Path(args.scope).read_text())
-        needs_gain = scope["needs_gain"]
         rules = scope["rules"]
-        states, sections, rule_rows = [], [], []
-        not_run = []
-        for key in sorted(scope["models"]):
-            r = load(results, key)
-            not_run += [key] if r.get("not_run") else []
-            s, text = job_section(key, r, scope["models"][key]["why"])
-            states.append(s)
-            sections.append(text)
-            # the check that stopped the job, up here too
-            for name, c in r.get("checks", {}).items():
-                if c["state"] == FAIL:
-                    rule_rows.append(
-                        (f"`test ({key})`: `{name}`", FAIL, c.get("detail", "")[:300])
-                    )
-                    break
-        if not_run:
-            # they are no pass: nothing ran
-            jobs = ", ".join(f"`test ({k})`" for k in not_run)
-            rule_rows.append((f"Not run: {jobs}", FAIL, NOT_RUN_WHY))
-        rule_rows += [
-            ("Rules: CODEOWNERS", *rules["codeowners"]),
-            ("Doc", *rules["doc"]),
+        jobs = [
+            (k, load(results, k), scope["models"][k]["why"])
+            for k in sorted(scope["models"])
+        ]
+        # the PR's own checks, last: what its file list alone decides (scope.py)
+        rule_rows = [
+            ("PR check: CODEOWNERS", *rules["codeowners"]),
+            ("PR check: Doc", *rules["doc"]),
         ]
         if "new_model" in rules:
-            rule_rows.append(("New model", *rules["new_model"]))
-        if needs_gain:
+            rule_rows.append(("PR check: New model", *rules["new_model"]))
+        notes = []
+        if scope["needs_gain"]:
             gains = {
                 k: g
-                for k in scope["models"]
-                if k in MODELS and (g := best_gain(k, load(results, k))) is not None
+                for k, r, _ in jobs
+                if k in MODELS and (g := best_gain(k, r)) is not None
             }
-            if not gains:
-                rule_rows.append(
-                    ("Speed gain (for reference)", INFO, "no model has a speed result")
-                )
-            else:
+            if gains:
                 k, (g, c) = max(gains.items(), key=lambda kv: kv[1])
-                rule_rows.append(
-                    (
-                        "Speed gain (for reference)",
-                        INFO,
-                        f"best median-TPOT gain measured here {g:+.1%} (`{k}`, at conc {c}); "
-                        "the author's numbers in the PR are what show the speedup",
-                    )
-                )
-        states += [s for _, s, _ in rule_rows]
-        overall = worst(*states)
-        gain_note = (
-            f"`[{scope['title_type']}]` PR: the author shows the speedup; this test checks for no loss over {PERF_LOSS:.0%} and shows the gain it measures."
-            if needs_gain
-            else f"`[{scope['title_type'] or '?'}]` PR: no speed gain needed; no loss over {PERF_LOSS:.0%}."
+                notes = [
+                    f"`[{scope['title_type']}]` PR: the best median-TPOT gain measured "
+                    f"here is {g:+.1%} (`{k}`, at conc {c}), for reference; the author's "
+                    "numbers in the PR are what show the speedup.",
+                    "",
+                ]
+        overall, text = report(
+            "AMD PR test", args.run_url, jobs, rule_rows=rule_rows, notes=notes
         )
-        head = [
-            MARKER,
-            f"## AMD PR test: {ICON[overall]}",
-            "",
-            f"Models: {', '.join(f'`{k}`' for k in sorted(scope['models']))} · {gain_note}{run}",
-            "",
-            "| | | Result |",
-            "|---|---|---|",
-        ]
-        head += [f"| {ICON[s]} | {n} | {_cell(t)} |" for n, s, t in rule_rows]
-    report = "\n".join(head) + "\n\n" + "\n\n".join(sections) + "\n"
     if args.out:
-        Path(args.out).write_text(report, encoding="utf-8")
-    print(report)
+        Path(args.out).write_text(text, encoding="utf-8")
+    print(text)
     sys.exit(1 if overall == FAIL else 0)
 
 
