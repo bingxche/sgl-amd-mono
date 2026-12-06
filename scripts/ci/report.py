@@ -228,18 +228,26 @@ def tests_result(r, name):
     if c is None:
         return FAIL, "did not run: none of its test files is in the checkout"
     s = f"{c['passed']} passed"
-    if c["failed"]:
+    # a PR's unit-tests: the failures its base branch has too, the same way
+    known = c.get("known_on_base") or []
+    new = c["failed"] - len(known)
+    if new:
         state = FAIL
-        s += f", **{c['failed']} failed**" + (
-            " (timed out)" if c.get("timeout") else ""
-        )
+        s += f", **{new} failed**" + (" (timed out)" if c.get("timeout") else "")
         if why := first_failure(c):
             s += f"; first: {why}"
     elif not (c["passed"] or c["skipped"]) and c.get("rc") == 5:
         # every file was there, and the selection ran nothing: a renamed test
         state, s = FAIL, "no test selected"
     else:
-        state = PASS
+        state = WARN if known else PASS
+    if known:
+        names = ", ".join(f"`{i.rsplit('.', 1)[-1]}`" for i in known[:3])
+        more = f" and {len(known) - 3} more" if len(known) > 3 else ""
+        s += (
+            f", {len(known)} failed on the base branch too, the same way "
+            f"(not this PR's): {names}{more}"
+        )
     if c["skipped"]:
         s += f", {c['skipped']} skipped"
     files = sorted({_test_file(i) for i in c.get("ran", [])})
@@ -248,7 +256,8 @@ def tests_result(r, name):
 
 def first_failure(c):
     """A pytest run's first failed test and why: "`Class::test`: its assertion"."""
-    for i in (c.get("failed_ids") or [])[:1]:
+    known = c.get("known_on_base") or []
+    for i in [i for i in c.get("failed_ids") or [] if i not in known][:1]:
         why = (c.get("failed_why") or c.get("failed_msgs") or {}).get(i, "")
         return f"`{i.rsplit('.', 1)[-1]}`: {why[:300]}"
     return ""

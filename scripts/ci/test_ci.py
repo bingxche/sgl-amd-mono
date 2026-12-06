@@ -27,9 +27,9 @@ REPO = Path(__file__).resolve().parents[2]
 MODEL = "deepseek_v41"
 
 # The rule table: what every model job runs, and what each situation adds.
-# a PR's unit-tests run on the CPU job; the nightly's and weekly's in `common`
-COMMON = ["kernel-tests"]
-COMMON_ON_MAIN = ["image-baked-mono-contract-test", "unit-tests", "kernel-tests"]
+# `common` is the same in every run; the nightly and weekly add the image's own
+COMMON = ["unit-tests", "kernel-tests"]
+COMMON_ON_MAIN = ["image-baked-mono-unit-tests", *COMMON]
 TESTS = ["server-startup", "server-tests", "kernel-tests", "kernel-speed"]
 MEASURED = ["server-speed", "server-accuracy"]
 
@@ -105,9 +105,12 @@ VERSIONS = {
 
 class Mocked:
     """A run_model.Run whose shell, servers and installs are mocked. ``fail``: the
-    checks that fail. ``ran``: the checks that started something, in order."""
+    checks that fail; ``base_fail``: those whose test fails on the base branch too.
+    ``ran``: the checks that started something, in order."""
 
-    def __init__(self, tmp_path, monkeypatch, model, run, checks, fail=()):
+    def __init__(
+        self, tmp_path, monkeypatch, model, run, checks, fail=(), base_fail=()
+    ):
         monkeypatch.setattr(
             os, "uname", lambda: types.SimpleNamespace(nodename="n"), raising=False
         )
@@ -126,6 +129,8 @@ class Mocked:
         for f in ["test/unit/test_x.py", *kernels, *m.get("e2e_tests", [])]:
             (pr / f).parent.mkdir(parents=True, exist_ok=True)
             (pr / f).touch()
+        (image / "test/unit").mkdir(parents=True, exist_ok=True)
+        (image / "test/unit/test_x.py").touch()
         for pkg in m.get("packages", ["common"]):
             (pr / "sgl_amd_mono" / pkg).mkdir(parents=True)
             (image / "sgl_amd_mono" / pkg).mkdir(parents=True)
@@ -154,8 +159,8 @@ class Mocked:
             self.cmds[name] = cmd
             if "pytest" not in cmd:
                 return 0
-            started(name)
-            bad = name in fail
+            started(name.removesuffix("-base"))
+            bad = name in fail or name.removesuffix("-base") in self.base_fail
             (r.logs / f"{name}.xml").write_text(
                 '<testsuite><testcase classname="test.x.TestA" name="test_a">'
                 + ('<failure message="boom"/>' if bad else "")
@@ -188,6 +193,7 @@ class Mocked:
                 }
 
         r.sh, r.startup, r.timing, r.side = sh, startup, timing, side
+        self.base_fail = set(base_fail)
         r.run()
         r.result["finished"] = "now"
         r.save()
@@ -295,7 +301,7 @@ def test_the_report_has_the_results_first_and_the_env_once(tmp_path, monkeypatch
             "## AMD PR test: ❌ fail",
             "[Run](https://run)",
             "| | Check item | Result |",
-            "| ✅ pass | `test (common)` | 1 check passed |",
+            "| ✅ pass | `test (common)` | 2 checks passed |",
             f"| ❌ fail | `test ({MODEL})` | `server-tests` failed:",
             "| ❌ fail | PR check: CODEOWNERS | x |",
             "| ⚠️ warn | PR check: Doc | y |",
@@ -404,8 +410,48 @@ def test_the_cpu_job_reads_the_images_pins(tmp_path):
 def test_only_a_missing_gpu_or_rocm_excuses_a_unit_test():
     assert cpu_tests.NEEDS_GPU.search("RuntimeError: ROCm version file not found")
     assert not cpu_tests.NEEDS_GPU.search("No module named 'aiter.ops.typo'")
-    assert cpu_tests._same_failure("x tensor([1., 2.]) y", "x tensor([3.]) y")
-    assert not cpu_tests._same_failure("hash 1f", "hash 2e")
+    assert run_model.same_failure("x tensor([1., 2.]) y", "x tensor([3.]) y")
+    assert not run_model.same_failure("hash 1f", "hash 2e")
+
+
+def test_a_pr_fails_on_the_unit_tests_it_breaks_not_on_its_base_branchs(
+    tmp_path, monkeypatch
+):
+    fail = {"unit-tests"}
+    # the base branch fails the test the same way: named, and nothing stops
+    m = Mocked(tmp_path, monkeypatch, "common", "pr", COMMON, fail, base_fail=fail)
+    assert m.ran == COMMON and "unit-tests-base" in m.cmds
+    assert m.states() == {"unit-tests": report.WARN, "kernel-tests": report.PASS}
+    r = report.load(tmp_path / "out", "common")
+    assert report.job_summary("common", r) == (
+        report.WARN,
+        "1 check passed; warnings: `unit-tests`",
+    )
+    assert (
+        "0 passed, 1 failed on the base branch too, the same way (not this PR's): "
+        "`TestA::test_a`" in r["checks"]["unit-tests"]["detail"]
+    )
+    # the PR's own failure: the check fails, and the job stops there
+    m = Mocked(tmp_path / "own", monkeypatch, "common", "pr", COMMON, fail)
+    assert m.ran == ["unit-tests"] and "unit-tests-base" in m.cmds
+    assert m.states() == {"unit-tests": report.FAIL, "kernel-tests": report.NOT_RUN}
+    # the nightly compares with nothing: any failure fails
+    m = Mocked(tmp_path / "n", monkeypatch, "common", "nightly", COMMON, fail, fail)
+    assert "unit-tests-base" not in m.cmds
+    assert m.states()["unit-tests"] == report.FAIL
+
+
+def test_common_runs_the_same_tests_in_every_run(tmp_path, monkeypatch):
+    cmds = [
+        str(Mocked(tmp_path / run, monkeypatch, "common", run, COMMON).cmds)
+        for run in ("pr", "nightly", "weekly")
+    ]
+    pr, nightly, weekly = (c.replace(str(tmp_path), "") for c in cmds)
+    assert pr.replace("pr", "x") == nightly.replace("nightly", "x")
+    assert nightly.replace("nightly", "x") == weekly.replace("weekly", "x")
+    assert " -k " not in pr
+    m = Mocked(tmp_path, monkeypatch, "common", "nightly", COMMON_ON_MAIN)
+    assert m.cmds["image-baked-mono-unit-tests"].endswith(" test/unit")
 
 
 def test_a_job_reports_the_versions_it_ran_on(tmp_path, monkeypatch):

@@ -15,7 +15,7 @@ log, the report, `result.json` and the log files (`CHECKS` in `models.py`).
 
 | Check | Runs |
 | --- | --- |
-| `unit-tests` | `pytest test/unit`: the Python logic (contract, specs, forward drift, digests) |
+| `unit-tests` | `pytest test/unit`, every file: the Python logic (contract, specs, forward drift, digests) |
 | `kernel-tests` | the job's kernel test files (`kernel_tests` in `models.py`; `COMMON_KERNEL_TESTS` in `common`) |
 | `kernel-speed` | the kernel timing scripts (`microbench`); shown, not judged |
 | `server-startup` | the server with the monokernels on: it starts, logs its routing lines and answers 8 requests |
@@ -24,29 +24,34 @@ log, the report, `result.json` and the log files (`CHECKS` in `models.py`).
 | `server-accuracy` | sgl-eval (GSM8K; GPQA too with `run-ci-extra`; every benchmark weekly), monokernels on against off |
 
 The nightly and weekly run two more, on the sgl-amd-mono commit baked into the
-SGLang image (what a user of that image runs): `image-baked-mono-contract-test` (in `common`) and `image-baked-mono-server-startup` (in
-a model's job).
+SGLang image (what a user of that image runs). Each is the check it is named
+after, on that commit: `image-baked-mono-unit-tests` (in `common`) and
+`image-baked-mono-server-startup` (in a model's job).
 
 **3. One table says which checks a job runs.**
 
 | Job | unit-tests | kernel-tests | kernel-speed | server-startup | server-tests | server-speed | server-accuracy |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `unit-tests (CPU)`, every push | ✓ | | | | | | |
-| `common` in a PR | | ✓ | | | | | |
-| `common` in the nightly and weekly | ✓ | ✓ | | | | | |
+| `common`, in every run | ✓ | ✓ | | | | | |
 | PR: only the model's tests changed | | ✓ | ✓ | ✓ | ✓ | | |
 | PR: shared code changed, or code in more than 3 models | | ✓ | ✓ | ✓ | ✓ | ✓ | |
 | PR: the model's own code changed | | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | nightly | | ✓ | ✓ | ✓ | ✓ | | |
 | weekly | | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 
-- `unit-tests` runs once in each kind of run. A PR: on the CPU job, on every push,
-  with no label, against the SGLang and AITER sources of the newest ROCm image
-  (AITER's Python sources on the path, nothing built: most modules import it,
-  none of these tests runs a kernel). The nightly and weekly: in `common`, in the
-  real image on a GPU node, which is the complete run. A test that needs a GPU or
-  a ROCm install at import time cannot run on the CPU job: it is excused there,
-  and the nightly's `common` is the first to run it.
+- `common` is the same job in the PR test, the nightly and the weekly: all of
+  `test/unit` and every test of the three shared kernel test files, in the SGLang
+  image on a GPU node. Its `unit-tests` is the verdict on the unit tests.
+- `unit-tests (CPU)` is a fast first look, on every push, with no label. It runs
+  the same `test/unit` against the SGLang and AITER sources of the newest ROCm
+  image, but not in that image: AITER's Python sources are on the path with nothing
+  built, and torch and triton are the versions pip installs. The two can disagree.
+  On one commit (2026-12-06) the CPU job had 660 passed and 8 skipped, and the
+  image 664 passed and 4 failed: the 8 need the built AITER, and the 4 fail only
+  with the image's triton. So a green CPU job does not replace `common`. A test
+  that needs a GPU or a ROCm install at import time is excused on the CPU job
+  and runs in `common`.
 - A model's job runs them in this order: `[image-baked-mono-server-startup →] server-startup →
   server-tests → kernel-tests → kernel-speed → [server-speed → server-accuracy]`.
 - A PR test stops at its first failed check: the checks after it are not run (⏭️),
@@ -66,7 +71,8 @@ PR CI
 ├─ unit-tests (CPU)          every push, no label
 │    └─ unit-tests ..................... test/unit/*
 └─ with the run-ci label, on the GPU nodes
-   ├─ test (common)          shared code
+   ├─ test (common)          the same checks as nightly (common), less the image-baked one
+   │    ├─ unit-tests .................. test/unit/*, in the SGLang image
    │    └─ kernel-tests ................ test/kernels/test_guard_*.py, test_compiled_dispatch.py
    └─ test (<model>)         one per model the PR touches; stops at the first failed check
         ├─ server-startup .............. no test file: start the server, 8 requests
@@ -78,9 +84,9 @@ PR CI
 
 Nightly CI                   main + the newest SGLang image; a failed check stops nothing
 ├─ nightly (common)
-│    ├─ image-baked-mono-contract-test . test/unit/test_contract.py of the sgl-amd-mono in the image
+│    ├─ image-baked-mono-unit-tests .... test/unit/* of the sgl-amd-mono in the image
 │    ├─ unit-tests ..................... test/unit/*
-│    └─ kernel-tests ................... the shared-code kernel tests
+│    └─ kernel-tests ................... test/kernels/test_guard_*.py, test_compiled_dispatch.py
 └─ nightly (<model>)         deepseek_v41, glm53, qwen38_flash_next
      ├─ image-baked-mono-server-startup  the server on the sgl-amd-mono in the image
      ├─ server-startup
@@ -93,7 +99,7 @@ Weekly CI (Saturdays) = nightly + the models marked weekly + server-speed + serv
 
 | Test folder | Check | Job |
 | --- | --- | --- |
-| `test/unit` | `unit-tests` | PR: `unit-tests (CPU)`; nightly and weekly: `common` |
+| `test/unit` | `unit-tests` | `common` (in the image); `unit-tests (CPU)` on every push |
 | `test/kernels` | `kernel-tests`, `kernel-speed` | `common` (the 3 shared-code files) and each model's job |
 | `test/e2e` | `server-tests` | each model's job |
 | none | `server-startup`, `server-speed`, `server-accuracy` | each model's job |
@@ -120,8 +126,8 @@ Weekly CI (Saturdays) = nightly + the models marked weekly + server-speed + serv
   Qwen3.8-Flash-Next). It does not run `server-speed` or `server-accuracy`:
   those run on every PR that changes a model, so between PRs only the SGLang image
   changes, and the other checks catch that the day it does. Run by hand, `models` picks the models
-  (list `common` for `unit-tests`, the common `kernel-tests` and
-  `image-baked-mono-contract-test`), and `speed` and
+  (list `common` for `image-baked-mono-unit-tests`, `unit-tests` and the common
+  `kernel-tests`), and `speed` and
   `accuracy` add those two checks. A run from a branch other than `main` has its
   own concurrency group: it waits for the runners, never cancels a scheduled
   nightly waiting to start, nor is cancelled by one.
@@ -151,7 +157,8 @@ failed. Env is what the run ran on, read once by each job at its start
 sgl-amd-mono commits (tested, the speed baseline, the one baked into the image),
 SGLang and its image, AITER, FlyDSL, torch, triton, transformers, Python, ROCm and
 the GPU driver, so a red run can be compared with a green one. A job shows Env
-fields of its own only where they differ from the report's. A real one:
+fields of its own only where they differ from the report's. A real one (from
+before `test (common)` ran `unit-tests` too):
 
 ```markdown
 ## AMD PR test: ❌ fail
@@ -238,10 +245,11 @@ is both checks: `unit-tests (CPU)` and `AMD PR test`.
 The GPU jobs start one after another, so a PR that breaks something fails without
 holding both GPU runners for hours:
 
-1. `test (common)` runs the common `kernel-tests`, less the TP4 fault sweep
-   (`PR_COMMON_KERNEL_DESELECT`, ~9 minutes), which the nightly runs. A cluster
-   job of `common` that never ran (Slurm, the node) does not stop the models: the
-   job fails, and the model jobs still run.
+1. `test (common)` runs `unit-tests` and the common `kernel-tests`, as the
+   nightly does (about 15 minutes). A unit test that fails the same way on the
+   base branch is a warning: `kernel-tests` and the model jobs still run. A
+   cluster job of `common` that never ran (Slurm, the node) does not stop the
+   models either: the job fails, and the model jobs still run.
 2. `test (<model>)`, one job a model. GitHub queues them when `common` ends, so on
    a busy day they wait behind jobs queued in the meantime.
 
@@ -313,9 +321,14 @@ The PR test's status fails when a check fails:
   too, with the same message (paths and addresses masked), is the base branch's and
   is named, not failed; a PR that makes a failing test fail differently (a new
   hash in a drift test, a worse value) is held to it. A test that fails only for
-  want of a GPU or a ROCm install is named and left to the nightly's `common`;
-- `kernel-tests`, `server-tests` (and `unit-tests` in the nightly and weekly): a
-  test fails, or the run does not finish;
+  want of a GPU or a ROCm install is named and left to `common`;
+- `unit-tests` in a PR's `common`: the same rule, in the image. Only when a test
+  fails, `run_model.py` runs `test/unit` of the base branch too
+  (`run_model.same_failure`, the function the CPU job uses): a failure the base
+  has the same way is named in the check's row, which is then a warning; a
+  failure the PR adds fails the check. In the nightly and weekly any failure
+  fails it;
+- `kernel-tests`, `server-tests`: a test fails, or the run does not finish;
 - `server-startup`: the server does not start, a request fails, or it logs no
   routing (every step ran SGLang's own path);
 - `kernel-speed`: a timing script of the PR exits non-zero;
@@ -335,8 +348,8 @@ The PR test's status fails when a check fails:
   owner line is a warning for the reviewer).
 
 Before the nightly or weekly run installs main, the two image-baked-mono checks test the
-image's own copy (`/sgl-workspace/sgl-amd-mono`): `image-baked-mono-contract-test` runs its
-`test/unit/test_contract.py`, and `image-baked-mono-server-startup`, when that commit
+image's own copy (`/sgl-workspace/sgl-amd-mono`): `image-baked-mono-unit-tests` runs its
+`test/unit`, and `image-baked-mono-server-startup`, when that commit
 serves the model, its server with the monokernels on. A change in SGLang that the
 image's commit does not follow, such as a field added to an op, fails them the day
 the image picks it up.

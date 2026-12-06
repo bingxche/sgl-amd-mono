@@ -62,7 +62,6 @@ from models import (  # noqa: E402
     ISL,
     MODELS,
     OSL,
-    PR_COMMON_KERNEL_DESELECT,
     PROMPTS_PER_SLOT,
     RANGE_RATIO,
     evals_for,
@@ -120,6 +119,44 @@ def failure_signature(el, src):
     msg = re.sub(r"/tmp/pytest-of-[^/\s]+/pytest-\d+", "<tmp>", msg)
     msg = re.sub(r"\b0x[0-9a-fA-F]+\b", "0x?", msg)
     return " ".join(msg.split())[:1000]
+
+
+CUT_TENSOR = "tensor(?"
+
+
+def same_failure(a, b):
+    """Whether two signatures are the same failure, a tensor's values aside."""
+    if a is None or b is None:
+        return False
+    a, b = _mask_tensors(a), _mask_tensors(b)
+    if a == b:
+        return True
+    # a signature is cut at 1000 characters, inside a tensor whose values print
+    # longer in one run than in the other
+    return any(
+        x.endswith(CUT_TENSOR)
+        and len(x) > len(CUT_TENSOR)
+        and y.startswith(x[: -len(CUT_TENSOR)])
+        for x, y in ((a, b), (b, a))
+    )
+
+
+def _mask_tensors(msg):
+    # A tensor's repr in an assertion message can show torch.empty or random
+    # values, which differ between two runs of the same failure.
+    out, i = [], 0
+    while (j := msg.find("tensor(", i)) >= 0:
+        depth, k = 0, j + len("tensor")
+        while k < len(msg):
+            depth += {"(": 1, ")": -1}.get(msg[k], 0)
+            if depth == 0:
+                break
+            k += 1
+        if k == len(msg):  # cut inside the tensor
+            return "".join(out) + msg[i:j] + CUT_TENSOR
+        out.append(msg[i:j] + "tensor(?)")
+        i = k + 1
+    return "".join(out) + msg[i:]
 
 
 def versions(pr, base, mode):
@@ -306,22 +343,21 @@ class Run:
         name,
         files,
         timeout,
-        select="",
         first_failure=False,
+        src=None,
     ):
-        """Run ``files`` of the PR's checkout, only the tests ``select`` (pytest -k)
-        picks if given, stopping at the first failure if ``first_failure`` (pytest
-        -x), and record the counts, which tests ran and which failed, as
-        ``result["tests"][name]``. ``name`` is the check's, and the log's."""
-        src = self.args.pr
+        """Run ``files`` of the PR's checkout (or of ``src``), stopping at the first
+        failure if ``first_failure`` (pytest -x), and record the counts, which tests
+        ran and which failed, as ``result["tests"][name]``. ``name`` is the
+        check's, and the log's."""
+        src = str(src or self.args.pr)
         files = [f for f in files if (Path(src) / f).exists()]
         if not files:
             return
         xml = self.logs / f"{name}.xml"
-        k = f"-k {shlex.quote(select)} " if select else ""
         x = "-x " if first_failure else ""
         rc = self.sh(
-            f"python3 -m pytest -v -rA --junitxml={xml} {x}{k}" + " ".join(files),
+            f"python3 -m pytest -v -rA --junitxml={xml} {x}" + " ".join(files),
             name,
             cwd=src,
             timeout=timeout,
@@ -767,21 +803,15 @@ class Run:
         # "sha date", without the commit's title
         return src, " ".join((read or "?").split()[:2])
 
-    def image_baked_mono_contract_test(self, why):
-        """The image's sgl-amd-mono: its contract test, every SGLang name it reads."""
+    def image_baked_mono_unit_tests(self, why):
+        """The image's sgl-amd-mono: every test under its test/unit."""
         src, commit = self.image_baked_mono()
         if src is None:
             return WARN, commit
-        xml = self.logs / "image-baked-mono-contract-test.xml"
-        rc = self.sh(
-            f"python3 -m pytest -v -rA --junitxml={xml} test/unit/test_contract.py",
-            "image-baked-mono-contract-test",
-            cwd=str(src),
-            timeout=1800,
-        )
-        if rc:
-            return FAIL, f"`{commit}`: test/unit/test_contract.py failed (exit {rc})"
-        return PASS, f"`{commit}`: test/unit/test_contract.py passed"
+        name = "image-baked-mono-unit-tests"
+        self.pytest(name, ["test/unit"], 1800, src=src)
+        state, text = tests_result(self.result, name)
+        return state, f"`{commit}`: {text}"
 
     def image_baked_mono_server_startup(self, why):
         """The model's server on the image's sgl-amd-mono, monokernels on."""
@@ -796,11 +826,28 @@ class Run:
         return state, f"`{commit}`: {text}"
 
     def unit_tests(self, why):
-        """Every test under test/unit, in the real image on a GPU node: `common` of
-        the nightly and weekly, the complete run. A PR's unit tests run on the
-        CPU job instead (cpu_tests.py), on every push."""
-        self.install(self.args.pr)
+        """Every test under test/unit, in the real image on a GPU node: the verdict
+        (the CPU job, cpu_tests.py, is a PR's first look, on other versions). A PR
+        fails on the failures it adds: a test that fails the same way on its base
+        branch is named, and is the base branch's."""
+        a = self.args
+        self.install(a.pr)
         self.pytest("unit-tests", ["test/unit"], 1800)
+        mine = self.result["tests"].get("unit-tests", {})
+        # rc 1: every test ran and some failed; anything else is not comparable
+        if a.mode == "pr" and mine.get("rc") == 1 and mine.get("failed_msgs"):
+            try:
+                self.install(a.base)
+                self.pytest("unit-tests-base", ["test/unit"], 1800, src=a.base)
+            except RuntimeError as e:  # no base to compare with: every failure counts
+                self.log(f"unit-tests on the base branch: {e}")
+            theirs = self.result["tests"].get("unit-tests-base", {}).get("failed_msgs")
+            mine["known_on_base"] = sorted(
+                i
+                for i, msg in mine["failed_msgs"].items()
+                if same_failure(msg, (theirs or {}).get(i))
+            )
+            self.save()
         return tests_result(self.result, "unit-tests")
 
     def server_startup(self, why):
@@ -832,9 +879,7 @@ class Run:
         """The model's kernel tests; in `common`, the common ones."""
         self.install(self.args.pr)
         if self.key == "common":
-            # a PR leaves the TP4 fault sweep to the nightly
-            select = PR_COMMON_KERNEL_DESELECT if self.args.mode == "pr" else ""
-            self.pytest("kernel-tests", COMMON_KERNEL_TESTS, 3600, select=select)
+            self.pytest("kernel-tests", COMMON_KERNEL_TESTS, 3600)
         elif not self.m.get("kernel_tests"):
             return SKIP, "no kernel tests for this model"
         else:

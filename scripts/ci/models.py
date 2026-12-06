@@ -66,18 +66,14 @@ COMMON_KERNEL_TESTS = [
     "test/kernels/test_guard_multi_rank.py",
     "test/kernels/test_compiled_dispatch.py",
 ]
-# What a PR's common job leaves to the nightly (pytest -k): the TP4 fault sweep
-# (8 fault runs, 9 of `common`'s ~14 minutes). A PR still runs the TP2 fault test
-# and the clean run, so the guard's stop on a fault is checked on every PR.
-PR_COMMON_KERNEL_DESELECT = "not test_fault_stops_every_rank_tp4"
 
 # The checks, in the order a job runs them: {name: what it runs}. The one place
 # that names them: run_model.py runs the method of the same name (- as _), and the
 # report's rows, ``result.json["checks"]`` and the log files carry these names.
 CHECKS = {
-    "image-baked-mono-contract-test": "the contract test of the sgl-amd-mono baked into the SGLang image",
+    "image-baked-mono-unit-tests": "pytest test/unit of the sgl-amd-mono baked into the SGLang image",
     "image-baked-mono-server-startup": "the model's server on the sgl-amd-mono baked into the SGLang image",
-    "unit-tests": "pytest test/unit: the Python logic (contract, specs, forward drift, digests)",
+    "unit-tests": "pytest test/unit in the SGLang image: the Python logic (contract, specs, forward drift, digests); a PR fails on the failures it adds to its base branch's",
     "server-startup": "the server with the monokernels on: it starts, logs its routing lines, answers 8 requests",
     "server-tests": "the model's test/e2e/test_*_server.py",
     "kernel-tests": "the job's kernel test files (`kernel_tests`; `COMMON_KERNEL_TESTS` in `common`)",
@@ -95,9 +91,9 @@ def checks_for(
     The nightly and weekly start with the sgl-amd-mono baked into the SGLang image."""
     main = run != "pr"
     if model == "common":
-        # a PR's unit-tests run on the CPU job (cpu-tests.yml), on every push
-        on_main = ["image-baked-mono-contract-test", "unit-tests"] if main else []
-        return [*on_main, "kernel-tests"]
+        # the same in every run; the CPU job (cpu-tests.yml) is a PR's first look
+        baked = ["image-baked-mono-unit-tests"] if main else []
+        return [*baked, "unit-tests", "kernel-tests"]
     checks = [
         *(["image-baked-mono-server-startup"] if main else []),
         "server-startup",

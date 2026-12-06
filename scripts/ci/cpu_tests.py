@@ -1,11 +1,12 @@
-"""unit-tests on a CPU runner: every test under ``test/unit``, on every push.
+"""unit-tests on a CPU runner: every test under ``test/unit``, on every push. A
+fast first look: the verdict is ``unit-tests`` in ``common``, in the SGLang image.
 
     python scripts/ci/cpu_tests.py --pr pr --base base --out cpu-tests
 
 Runs ``pytest test/unit`` in the PR's checkout and, with ``--base``, in its base
 branch's, against the same SGLang and AITER sources, and fails on the PR's
 new failures only: a test that fails on the base branch too, with the same message
-(``_same_failure``), is the base branch's. A push to main is compared with the
+(``run_model.same_failure``), is the base branch's. A push to main is compared with the
 commit before it. Without ``--base`` (a branch's first push) every failure fails.
 Prints a markdown summary for the job summary; pytest's own output goes to stderr.
 """
@@ -19,54 +20,16 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from run_model import failure_signature  # noqa: E402
+from run_model import failure_signature, same_failure  # noqa: E402
 
 TIMEOUT = 1800
-# a failure that only says this runner has no GPU or no ROCm install: the nightly's
-# `common` is the first to run such a test. (A missing aiter module is no excuse:
+# a failure that only says this runner has no GPU or no ROCm install: `common` runs
+# such a test, in the SGLang image. (A missing aiter module is no excuse:
 # AITER's sources are on the path, so that is the PR's import.)
 NEEDS_GPU = re.compile(
     r"No CUDA GPUs are available|Torch not compiled with CUDA enabled"
     r"|Found no NVIDIA driver|no HIP GPUs|ROCm version file not found"
 )
-
-
-CUT_TENSOR = "tensor(?"
-
-
-def _same_failure(a, b):
-    """Whether two signatures are the same failure, a tensor's values aside."""
-    if a is None or b is None:
-        return False
-    a, b = _mask_tensors(a), _mask_tensors(b)
-    if a == b:
-        return True
-    # run_model.py cuts a signature at 1000 characters, inside a tensor whose
-    # values print longer in one run than in the other
-    return any(
-        x.endswith(CUT_TENSOR)
-        and len(x) > len(CUT_TENSOR)
-        and y.startswith(x[: -len(CUT_TENSOR)])
-        for x, y in ((a, b), (b, a))
-    )
-
-
-def _mask_tensors(msg):
-    # A tensor's repr in an assertion message can show torch.empty or random
-    # values, which differ between two runs of the same failure.
-    out, i = [], 0
-    while (j := msg.find("tensor(", i)) >= 0:
-        depth, k = 0, j + len("tensor")
-        while k < len(msg):
-            depth += {"(": 1, ")": -1}.get(msg[k], 0)
-            if depth == 0:
-                break
-            k += 1
-        if k == len(msg):  # cut inside the tensor
-            return "".join(out) + msg[i:j] + CUT_TENSOR
-        out.append(msg[i:j] + "tensor(?)")
-        i = k + 1
-    return "".join(out) + msg[i:]
 
 
 def run_unit(src: Path, xml: Path) -> dict:
@@ -159,8 +122,8 @@ def main():
         )
         print("\n".join(lines))
         return 1
-    # what this runner cannot run (no AITER, no GPU) is the nightly's to judge, on
-    # a GPU node (`common`): a new test that needs them does not fail here
+    # what this runner cannot run (no GPU, no ROCm) is `common`'s to judge, in the
+    # SGLang image on a GPU node: a new test that needs them does not fail here
     gpu_only = sorted(pr["gpu_only"])
     failed = sorted(i for i in pr["failed_msgs"] if i not in gpu_only)
     if base is None:
@@ -171,7 +134,7 @@ def main():
         new = [
             i
             for i in failed
-            if not _same_failure(pr["failed_msgs"][i], base["failed_msgs"].get(i))
+            if not same_failure(pr["failed_msgs"][i], base["failed_msgs"].get(i))
         ]
         known = [i for i in failed if i not in new]
         why = ""
@@ -185,7 +148,7 @@ def main():
         return 1
     if gpu_only:
         lines.append(
-            f"➖ {len(gpu_only)} need a GPU or ROCm; the nightly's `common` is the first to run them: {_names(gpu_only)}"
+            f"➖ {len(gpu_only)} need a GPU or ROCm; `test (common)` runs them, in the SGLang image: {_names(gpu_only)}"
         )
     if known:
         lines.append(

@@ -25,7 +25,7 @@ on:
         description: PR number
         required: true
       models:
-        description: "Models to run instead of the PR's scope, with every check, comma-separated (see scripts/ci/models.py; 'common' for the common kernel-tests)"
+        description: "Models to run instead of the PR's scope, with every check, comma-separated (see scripts/ci/models.py; 'common' alone for unit-tests and the common kernel-tests)"
         default: ""
       image:
         description: "SGLang ROCm image (default: the newest rocm/sgl-dev v*-rocm10-mi35x-YYYYMMDD)"
@@ -209,7 +209,7 @@ jobs:
 
   # Two steps, the second starting only once the first passed, so a PR that breaks
   # something fails without holding both GPU runners for hours.
-  # 1. `common`: the common kernel-tests, on a GPU node. A cluster job that never
+  # 1. `common`: unit-tests and the common kernel-tests, on a GPU node. A cluster job that never
   #    ran (Slurm, the node) is no verdict on the PR: the job fails, and the model
   #    jobs still run.
   common:

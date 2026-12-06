@@ -220,14 +220,14 @@ A reviewer checks each of these on every kernel PR:
 | --- | --- | --- | --- |
 | Location | `test/unit/` | `test/kernels/` | `test/e2e/` |
 | CI check | `unit-tests` | `kernel-tests` | `server-tests` |
-| Runs on | a GitHub-hosted CPU runner (the nightly: a GPU node, in the `common` job) | the CI's MI355X nodes | the CI's MI355X nodes |
-| Started by | every push to a PR | the `run-ci` label | the `run-ci` label |
+| Runs on | the CI's MI355X nodes, in the SGLang image (the `common` job); first on a GitHub-hosted CPU runner | the CI's MI355X nodes | the CI's MI355X nodes |
+| Started by | the `run-ci` label; the CPU run by every push to a PR | the `run-ci` label | the `run-ci` label |
 | Checks | the specs' admission and refusals, the SGLang contract, the digests | each launch against SGLang's reference ops | routing, KL against prefill, GSM8K, the fault stop |
 
 [scripts/ci/README.md](scripts/ci/README.md) has the checks, the table of which
 run when, which models a PR runs (`scripts/ci/models.py`), the nightly and weekly
-runs, and the gate. In short, with `run-ci` the PR test runs, for each model the
-PR touches: `server-startup`, `server-tests`, `kernel-tests` and `kernel-speed`,
+runs, and the gate. In short, with `run-ci` the PR test runs `unit-tests` and the shared
+`kernel-tests` (the `common` job), then, for each model the PR touches: `server-startup`, `server-tests`, `kernel-tests` and `kernel-speed`,
 then `server-speed` against the base branch and `server-accuracy` (GSM8K with the
 monokernels on and off) when the model's code changed. It stops at the first
 check that fails. It fails on a failing test, a server that logs no routing, a significant
