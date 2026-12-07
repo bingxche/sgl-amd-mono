@@ -151,14 +151,27 @@ check's state, detail and seconds.
 
 Top to bottom: the verdict; one table of every check item (a row a job, then the
 PR's own checks: CODEOWNERS, Doc, New model); **Env**, once and folded; each job's
-checks. A failed job's row names its first failed check and the assertion that
-failed. Env is what the run ran on, read once by each job at its start
+checks. A failed job's row names its first failed check, the first failed file
+and the first error. Env is what the run ran on, read once by each job at its start
 (`result.json["versions"]`; `?` for what it cannot read) and printed in its log: the
 sgl-amd-mono commits (tested, the speed baseline, the one baked into the image),
 SGLang and its image, AITER, FlyDSL, torch, triton, transformers, Python, ROCm and
 the GPU driver, so a red run can be compared with a green one. A job shows Env
-fields of its own only where they differ from the report's. A real one (from
-before `test (common)` ran `unit-tests` too):
+fields of its own only where they differ from the report's.
+
+The Result of a check that runs pytest (`unit-tests`, `kernel-tests`,
+`server-tests`, `image-baked-mono-unit-tests`) has, in this order: the counts, in
+test cases (one a parametrization); in a PR's `unit-tests`, how many of the failed
+cases also fail on main; the failed files, each with its failed cases (5 files and
+10 cases a file at most; the files that passed are not listed); and the first
+error: the root cause, not an exception that wraps it, with the file and line of
+the checkout it was raised from. A real `unit-tests` row of a PR's `common`:
+
+| | Check | Result | Time |
+|---|---|---|---|
+| ⚠️ warn | `unit-tests` | 668 test cases in 26 files: 664 passed, 4 failed<br><br>The same 4 cases also fail on main (`4a15040`).<br><br>Failed files:<br>• `test_glm53_draft.py` (4 cases)<br>&nbsp;&nbsp;&nbsp;&nbsp;`test_the_step_tables_equal_the_torch_ops[seed-2-1]`<br>&nbsp;&nbsp;&nbsp;&nbsp;`test_the_step_tables_equal_the_torch_ops[seed-4-3]`<br>&nbsp;&nbsp;&nbsp;&nbsp;`test_the_step_tables_equal_the_torch_ops[seed-4-4]`<br>&nbsp;&nbsp;&nbsp;&nbsp;`test_the_step_tables_equal_the_torch_ops[seed-8-5]`<br><br>First error msg:<br>`ValueError: mask has unsupported dtype`<br>at `sgl_amd_mono/glm53/tables.py:85` | 3 min |
+
+A real report (from before `test (common)` ran `unit-tests` too):
 
 ```markdown
 ## AMD PR test: ❌ fail
@@ -168,7 +181,7 @@ before `test (common)` ran `unit-tests` too):
 | | Check item | Result |
 |---|---|---|
 | ✅ pass | `test (common)` | 1 check passed |
-| ❌ fail | `test (glm53_flash)` | `server-tests` failed: `TestMonokernelCheck::test_each_covered_layer_within_its_numerics`: monokernel check violation: layer 21 kda.streams.cosine = 0.947038, bound 0.95 |
+| ❌ fail | `test (glm53_flash)` | `server-tests` failed: `test_glm53_flash_server.py`: monokernel check violation: layer 21 kda.streams.cosine = 0.947038, bound 0.95 |
 | ✅ pass | PR check: CODEOWNERS | not modified |
 | ✅ pass | PR check: Doc | no model package changed |
 | ✅ pass | PR check: New model | every changed model package is in the CI |
@@ -197,14 +210,14 @@ before `test (common)` ran `unit-tests` too):
 
 | | Check | Result | Time |
 |---|---|---|---|
-| ✅ pass | `kernel-tests` | 11 passed (test_compiled_dispatch.py, test_guard_hip.py, test_guard_multi_rank.py) | 2 min |
+| ✅ pass | `kernel-tests` | 11 test cases in 3 files: all passed | 2 min |
 
 ### test (glm53_flash) · node v3-060
 
 | | Check | Result | Time |
 |---|---|---|---|
 | ✅ pass | `server-startup` | TP4: 8 requests answered; `monokernel glm53_flash_hip on gfx950 runs decode steps of batch size [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16] (16 of 22 captured decode graphs); every other step runs the standard path` | 5 min |
-| ❌ fail | `server-tests` | 4 passed, **1 failed**; first: `TestMonokernelCheck::test_each_covered_layer_within_its_numerics`: monokernel check violation: layer 21 kda.streams.cosine = 0.947038, bound 0.95 (test_glm53_flash_server.py) | 13 min |
+| ❌ fail | `server-tests` | 5 test cases in 1 file: 4 passed, **1 failed**<br><br>Failed files:<br>• `test_glm53_flash_server.py` (1 case)<br>&nbsp;&nbsp;&nbsp;&nbsp;`TestMonokernelCheck::test_each_covered_layer_within_its_numerics`<br><br>First error msg:<br>`monokernel check violation: layer 21 kda.streams.cosine = 0.947038, bound 0.95`<br>at `test/e2e/test_glm53_flash_server.py:219` | 13 min |
 | ⏭️ not run | `kernel-tests`, `kernel-speed`, `server-speed`, `server-accuracy` | `server-tests` failed | – |
 ```
 

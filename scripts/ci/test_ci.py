@@ -277,7 +277,7 @@ def test_report_is_one_table_a_job_one_row_a_check(tmp_path, monkeypatch, run, f
     rows = re.findall(r"^\| [^|]+ \| (`[^|]+`) \|", text, re.M)
     assert re.findall(r"`([^`]+)`", " ".join(rows)) == checks
     if fail:
-        assert summary.startswith("`server-tests` failed: `TestA::test_a`: boom")
+        assert summary == "`server-tests` failed: `x.py`: boom"
         assert len(rows) == checks.index("server-tests") + 2
 
 
@@ -333,15 +333,39 @@ def test_a_failed_test_is_named_by_its_own_assertion():
         "</failure>"
     )
     why = "check violation: layer 21 cosine = 0.947, bound 0.95"
-    assert run_model.failure_reason(el) == why
+    assert run_model.failure_reason(el) == (why, "test/e2e/test_x_server.py:219")
+    # an error a subprocess printed, quoted in the assertion: its cause, and the
+    # deepest frame inside the checkout
+    quoted = ET.fromstring(
+        '<failure message="AssertionError: f failed:">'
+        ">           raise AssertionError(\n"
+        "E           AssertionError: f failed:\n"
+        "E           Traceback (most recent call last):\n"
+        'E             File "/img/triton/interpreter.py", line 1511, in __call__\n'
+        "E               self.fn(**args)\n"
+        'E             File "/ci/pr/sgl_amd_mono/glm53/tables.py", line 85, in _step_rows\n'
+        "E               row = tl.load(seed)\n"
+        'E             File "/img/triton/interpreter.py", line 550, in load\n'
+        "E           ValueError: mask has unsupported dtype\n"
+        "E           \n"
+        "E           The above exception was the direct cause of the following exception:\n"
+        "E           \n"
+        "E           Traceback (most recent call last):\n"
+        'E             File "/ci/pr/sgl_amd_mono/glm53/tables.py", line 124, in step_rows\n'
+        "E           triton.runtime.errors.InterpreterError: ValueError('mask')\n"
+        "\ntest/unit/triton_interpreter.py:35: AssertionError\n"
+        "</failure>"
+    )
+    assert run_model.failure_reason(quoted, "/ci/pr") == (
+        "ValueError: mask has unsupported dtype",
+        "sgl_amd_mono/glm53/tables.py:85",
+    )
     plain = ET.fromstring(
         '<failure message="m">x\nE   ValueError: bad shape\n</failure>'
     )
-    assert run_model.failure_reason(plain) == "ValueError: bad shape"
-    assert (
-        run_model.failure_reason(ET.fromstring('<error message="no  text"/>'))
-        == "no text"
-    )
+    assert run_model.failure_reason(plain) == ("ValueError: bad shape", "")
+    none = ET.fromstring('<error message="no  text"/>')
+    assert run_model.failure_reason(none) == ("no text", "")
 
 
 def test_a_speed_loss_fails_a_pr_at_a_gate_concurrency_alone():
@@ -427,9 +451,11 @@ def test_a_pr_fails_on_the_unit_tests_it_breaks_not_on_its_base_branchs(
         report.WARN,
         "1 check passed; warnings: `unit-tests`",
     )
-    assert (
-        "0 passed, 1 failed on the base branch too, the same way (not this PR's): "
-        "`TestA::test_a`" in r["checks"]["unit-tests"]["detail"]
+    assert r["checks"]["unit-tests"]["detail"] == (
+        "1 test case in 1 file: 1 failed<br><br>"
+        "The same case also fails on main.<br><br>"
+        "Failed files:<br>• `x.py` (1 case)<br>&nbsp;&nbsp;&nbsp;&nbsp;`TestA::test_a`"
+        "<br><br>First error msg:<br>`boom`"
     )
     # the PR's own failure: the check fails, and the job stops there
     m = Mocked(tmp_path / "own", monkeypatch, "common", "pr", COMMON, fail)

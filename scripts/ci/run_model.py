@@ -222,23 +222,55 @@ def versions(pr, base, mode):
     )
 
 
-def failure_reason(el):
-    """Why a test failed, in one line, from its junit ``<failure>``/``<error>``
-    element: the assertion it failed on, not an exception that wraps it. The
-    traceback's first ``E`` block is the innermost error; a unittest assertion
-    ends with the test's own message after " : "."""
-    block = []
+FRAME = re.compile(r'File "([^"]+)", line (\d+)')  # a Python traceback's
+PYTEST_FRAME = re.compile(r"^(\S+\.py):(\d+): ")  # pytest's, after each frame
+
+
+def failure_reason(el, src=""):
+    """Why a test failed, from its junit ``<failure>``/``<error>`` element: (the
+    error, in one line; ``file:line`` of the deepest frame inside the checkout
+    ``src``, or ""). The error is the root cause, not what wraps it: the
+    traceback's first ``E`` block is the innermost exception; a Python traceback
+    quoted inside it (a subprocess's) has the cause as its first exception; a
+    unittest assertion ends with the test's own message after " : "."""
+    src = str(src).rstrip("/")
+
+    def inside(path):
+        if src and path.startswith(src + "/"):
+            return path[len(src) + 1 :]
+        return "" if path.startswith(("/", "..")) or ":\\" in path else path
+
+    block, frames, done = [], [], False
     for line in (el.text or "").splitlines():
-        if line.startswith("E "):
-            block.append(line[1:].strip())
+        if line.startswith("E ") and not done:
+            block.append(line[1:])
+        elif m := PYTEST_FRAME.match(line):
+            if path := inside(m[1]):
+                frames.append(f"{path}:{m[2]}")
+            if block:  # the frame that raised the first exception
+                break
         elif block:
-            break
-    block = [x for x in block if x]
+            done = True
+    block = [x for x in block if x.strip()]
+    at = frames[-1] if frames else ""
     if not block:
-        return " ".join((el.get("message") or el.tag).split())[:300]
-    if block[0].startswith("AssertionError") and " : " in block[-1]:
-        return block[-1].rsplit(" : ", 1)[1][:300]
-    return block[0][:300]
+        return " ".join((el.get("message") or el.tag).split())[:300], at
+    quoted = [i for i, x in enumerate(block) if x.strip().startswith("Traceback (")]
+    if quoted:
+        first = quoted[0]
+        indent = len(block[first]) - len(block[first].lstrip())
+        for n, x in enumerate(block[first + 1 :], first + 1):
+            if len(x) - len(x.lstrip()) <= indent:  # the exception, after its frames
+                its = [
+                    f"{path}:{m[2]}"
+                    for y in block[first:n]
+                    if (m := FRAME.search(y)) and (path := inside(m[1]))
+                ]
+                return x.strip()[:300], its[-1] if its else at
+    lines = [x.strip() for x in block]
+    if lines[0].startswith("AssertionError") and " : " in lines[-1]:
+        return lines[-1].rsplit(" : ", 1)[1][:300], at
+    return lines[0][:300], at
 
 
 class Run:
@@ -363,7 +395,7 @@ class Run:
             timeout=timeout,
         )
         counts = {"passed": 0, "failed": 0, "skipped": 0, "rc": rc}
-        sigs, whys = {}, {}
+        sigs, whys, ats = {}, {}, {}
         if xml.exists():
             # one state per test id: a test that fails and then errors in its
             # teardown has two <testcase> entries, and counts once, as failed,
@@ -375,7 +407,8 @@ class Run:
                 if bad:
                     state[tid] = "failed"
                     sigs.setdefault(tid, failure_signature(bad[0], src))
-                    whys.setdefault(tid, failure_reason(bad[0]))
+                    if tid not in whys:
+                        whys[tid], ats[tid] = failure_reason(bad[0], src)
                 elif any(c.tag == "skipped" for c in case):
                     state.setdefault(tid, "skipped")
                 else:
@@ -387,6 +420,7 @@ class Run:
             counts["failed_ids"] = sorted(sigs)
             counts["failed_msgs"] = sigs
             counts["failed_why"] = whys
+            counts["failed_at"] = ats
         elif rc:
             counts["failed"] = 1  # collection or the run itself failed
         if rc == 124:

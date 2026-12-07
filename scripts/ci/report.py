@@ -221,46 +221,100 @@ def _test_file(test_id):
     return parts[-1] + ".py"
 
 
+def _test_case(test_id):
+    """test.e2e.test_x_server.TestY::test_z[a] -> TestY::test_z[a]; a function's
+    id -> its name."""
+    module, _, name = test_id.partition("::")
+    cls = module.rsplit(".", 1)[-1]
+    return f"{cls}::{name}" if cls[:1].isupper() else name or test_id
+
+
+def _code(text):
+    """``text`` as a code span inside a table cell."""
+    return "`" + " ".join(str(text).split()).replace("`", "'").replace("|", "\\|") + "`"
+
+
+MAX_FILES, MAX_CASES = 5, 10
+BR, INDENT = "<br>", "&nbsp;" * 4
+
+
 def tests_result(r, name):
     """The verdict of a check that is one pytest run (unit-tests, kernel-tests,
-    server-tests): ``result["tests"][name]``."""
+    server-tests) and its Result cell, from ``result["tests"][name]``: the counts
+    (test cases, one a parametrization); in a PR's unit-tests, how many of the
+    failures the base branch has too; the failed files and their cases; the first
+    error. A PR's unit-tests whose failures all fail the same way on the base
+    branch is a warning."""
     c = r.get("tests", {}).get(name)
     if c is None:
         return FAIL, "did not run: none of its test files is in the checkout"
-    s = f"{c['passed']} passed"
-    # a PR's unit-tests: the failures its base branch has too, the same way
-    known = c.get("known_on_base") or []
-    new = c["failed"] - len(known)
-    if new:
-        state = FAIL
-        s += f", **{new} failed**" + (" (timed out)" if c.get("timeout") else "")
-        if why := first_failure(c):
-            s += f"; first: {why}"
-    elif not (c["passed"] or c["skipped"]) and c.get("rc") == 5:
+    failed = c.get("failed_ids")
+    if failed is None and not c["failed"]:
+        failed = []
+    if failed is None:  # pytest wrote no junit XML
+        how = "timed out" if c.get("timeout") else f"exited {c.get('rc')}"
+        return FAIL, f"**no results**: pytest {how}; see the job log"
+    if not (c["passed"] or c["skipped"] or failed) and c.get("rc") == 5:
         # every file was there, and the selection ran nothing: a renamed test
-        state, s = FAIL, "no test selected"
-    else:
-        state = WARN if known else PASS
+        return FAIL, "no test selected"
+    known = [i for i in c.get("known_on_base") or [] if i in failed]
+    state = PASS if not failed else WARN if len(known) == len(failed) else FAIL
+    if c.get("timeout"):
+        state = FAIL
+    n = len(failed)
+    counts = [f"{c['passed']} passed" if c["passed"] else ""]
+    counts.append((f"**{n} failed**" if state == FAIL else f"{n} failed") if n else "")
+    counts.append(f"{c['skipped']} skipped" if c["skipped"] else "")
+    counts = [x for x in counts if x]
+    total = c["passed"] + n + c["skipped"]
+    files = {_test_file(i) for i in c.get("ran", [])}
+    out = [
+        f"{total} test case{'s' * (total != 1)} in {len(files)} "
+        f"file{'s' * (len(files) != 1)}: "
+        + ("all passed" if counts == [f"{total} passed"] else ", ".join(counts))
+        + (" (timed out)" if c.get("timeout") else "")
+    ]
+    if not failed:
+        return state, out[0]
     if known:
-        names = ", ".join(f"`{i.rsplit('.', 1)[-1]}`" for i in known[:3])
-        more = f" and {len(known) - 3} more" if len(known) > 3 else ""
-        s += (
-            f", {len(known)} failed on the base branch too, the same way "
-            f"(not this PR's): {names}{more}"
+        sha = str(r.get("versions", {}).get("sgl-amd-mono base") or "").split()
+        on = "on main" + (f" ({_code(sha[0])})" if sha else "")
+        k = len(known)
+        if k == n:
+            same = (
+                f"The same {n} cases also fail" if n > 1 else "The same case also fails"
+            )
+        else:
+            same = f"{k} of these {n} cases also fail{'s' * (k == 1)}"
+        out += ["", f"{same} {on}."]
+    by_file = {}
+    for i in failed:
+        by_file.setdefault(_test_file(i), []).append(_test_case(i))
+    out += ["", "Failed files:"]
+    for f, cases in list(by_file.items())[:MAX_FILES]:
+        out.append(f"• {_code(f)} ({len(cases)} case{'s' * (len(cases) != 1)})")
+        out += [INDENT + _code(x) for x in cases[:MAX_CASES]]
+        if len(cases) > MAX_CASES:
+            out.append(f"{INDENT}and {len(cases) - MAX_CASES} more (see the job log)")
+    if len(by_file) > MAX_FILES:
+        out.append(f"and {len(by_file) - MAX_FILES} more files (see the job log)")
+    _, why, at = first_failure(c)
+    if why:
+        out += ["", "First error msg:", _code(why)] + (
+            [f"at {_code(at)}"] if at else []
         )
-    if c["skipped"]:
-        s += f", {c['skipped']} skipped"
-    files = sorted({_test_file(i) for i in c.get("ran", [])})
-    return state, s + (f" ({', '.join(files)})" if files else "")
+    return state, BR.join(out)
 
 
 def first_failure(c):
-    """A pytest run's first failed test and why: "`Class::test`: its assertion"."""
+    """A pytest run's first failed test: (its file, its error, where it was raised).
+    A PR's unit-tests: the first one the base branch does not have, if any."""
+    failed = c.get("failed_ids") or []
     known = c.get("known_on_base") or []
-    for i in [i for i in c.get("failed_ids") or [] if i not in known][:1]:
+    for i in [i for i in failed if i not in known][:1] or failed[:1]:
         why = (c.get("failed_why") or c.get("failed_msgs") or {}).get(i, "")
-        return f"`{i.rsplit('.', 1)[-1]}`: {why[:300]}"
-    return ""
+        return _test_file(i), why[:300], (c.get("failed_at") or {}).get(i, "")
+    return "", "", ""
 
 
 # What a job ran on (``result.json["versions"]``, run_model.versions): (the key, its
@@ -327,7 +381,8 @@ def job_summary(key, r):
     checks = r.get("checks", {})
     for name, c in checks.items():
         if c["state"] == FAIL:
-            why = first_failure(r.get("tests", {}).get(name, {})) or c.get("detail", "")
+            f, why, _ = first_failure(r.get("tests", {}).get(name, {}))
+            why = f"`{f}`: {why}" if why else c.get("detail", "")
             return FAIL, f"`{name}` failed: {why[:300]}"
     if r.get("error") or not checks:
         return FAIL, r.get("error") or "the job ran no check"
