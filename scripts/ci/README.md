@@ -338,7 +338,9 @@ The PR test's status fails when a check fails:
   has the same way is named in the check's row, which is then a warning; a
   failure the PR adds fails the check. In the nightly and weekly any failure
   fails it;
-- `kernel-tests`, `server-tests`: a test fails, or the run does not finish;
+- `unit-tests`, `kernel-tests`, `server-tests`: a test fails, or the run does not
+  finish (pytest timed out, or exited 2, 3, 4 or on a signal); a test file that
+  does not import is a failure, and the other files still run;
 - `server-startup`: the server does not start, a request fails, or it logs no
   routing (every step ran SGLang's own path);
 - `kernel-speed`: a timing script of the PR exits non-zero;
@@ -351,8 +353,10 @@ The PR test's status fails when a check fails:
   it is, often outside the gate list;
 - `server-accuracy`: GSM8K (and GPQA, with `run-ci-extra`) loses significantly with
   the monokernels on: of the questions the on and off runs answer differently, the
-  on run gets more wrong, and an exact one-sided McNemar test gives p < 0.05;
-- a check raised an error, the job ended before its checks finished, or a job
+  on run gets more wrong, and an exact one-sided McNemar test gives p < 0.05; or
+  a side has no per-question results to compare;
+- a check raised an error, a check did not run with no failed check before it,
+  the job ended before its checks finished, or a job
   never started because `test (common)` failed;
 - the PR changes existing lines of `.github/CODEOWNERS` (a new model's added
   owner line is a warning for the reviewer).
