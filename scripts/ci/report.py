@@ -21,8 +21,10 @@ benchmarks only warn.
 
 import argparse
 import json
+import os
 import re
 import sys
+import urllib.request
 from math import comb
 from pathlib import Path
 
@@ -243,7 +245,7 @@ def tests_result(r, name):
     server-tests) and its Result cell, from ``result["tests"][name]``: the counts
     (test cases, one a parametrization); in a PR's unit-tests, how many of the
     failures the base branch has too; the failed files and their cases; the first
-    error. A PR's unit-tests whose failures all fail the same way on the base
+    failed case's error. A PR's unit-tests whose failures all fail the same way on the base
     branch is a warning."""
     c = r.get("tests", {}).get(name)
     if c is None:
@@ -307,11 +309,8 @@ def tests_result(r, name):
 
 
 def first_failure(c):
-    """A pytest run's first failed test: (its file, its error, where it was raised).
-    A PR's unit-tests: the first one the base branch does not have, if any."""
-    failed = c.get("failed_ids") or []
-    known = c.get("known_on_base") or []
-    for i in [i for i in failed if i not in known][:1] or failed[:1]:
+    """A pytest run's first failed test: (its file, its error, where it was raised)."""
+    for i in (c.get("failed_ids") or [])[:1]:
         why = (c.get("failed_why") or c.get("failed_msgs") or {}).get(i, "")
         return _test_file(i), why[:300], (c.get("failed_at") or {}).get(i, "")
     return "", "", ""
@@ -395,12 +394,44 @@ def job_summary(key, r):
     return PASS, text
 
 
-def job_section(key, r, why="", env=None, run="test"):
+def run_url():
+    """This workflow run's page, in a job of GitHub Actions; else ""."""
+    e = os.environ
+    if not e.get("GITHUB_RUN_ID"):
+        return ""
+    return f"{e['GITHUB_SERVER_URL']}/{e['GITHUB_REPOSITORY']}/actions/runs/{e['GITHUB_RUN_ID']}"
+
+
+def job_urls():
+    """{job name: its page} of this workflow run, from one API call; {} when it
+    cannot be read (the links then go to the run)."""
+    e = os.environ
+    try:
+        req = urllib.request.Request(
+            f"{e.get('GITHUB_API_URL', 'https://api.github.com')}/repos/"
+            f"{e['GITHUB_REPOSITORY']}/actions/runs/{e['GITHUB_RUN_ID']}/jobs?per_page=100",
+            headers={
+                "Authorization": f"Bearer {e.get('GH_TOKEN') or e['GITHUB_TOKEN']}",
+                "Accept": "application/vnd.github+json",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=30) as got:
+            return {j["name"]: j["html_url"] for j in json.load(got)["jobs"]}
+    except Exception as err:
+        print(
+            f"could not read the run's jobs ({type(err).__name__}: {err})",
+            file=sys.stderr,
+        )
+        return {}
+
+
+def job_section(key, r, why="", env=None, run="test", log_url=""):
     """A job's detail: its name and node, then one table, one row for each check the
     job was given (``result.json["checks"]``), in the order they ran. ``why``: why
     the PR runs the model (scope.py), shown when it says something. ``env``: the
     report's Env rows; the job shows only where it differs. Without ``env`` (a
-    job's own summary) it shows its whole Env block."""
+    job's own summary) it shows its whole Env block. ``log_url``: the job's page,
+    linked from a pytest check that failed or warns."""
     node = "-".join(str(r.get("node", "")).split("-")[-2:])
     lines = [f"### {job_name(key, r, run)}" + (f" · node {node}" if node else ""), ""]
     if r.get("not_run"):
@@ -437,8 +468,11 @@ def job_section(key, r, why="", env=None, run="test"):
             skipped = []
         if c:
             secs = c.get("seconds")
+            detail = c.get("detail", "")
+            if log_url and name in r.get("tests", {}) and c["state"] in (FAIL, WARN):
+                detail += f"{BR}{BR}[Job log]({log_url})"
             lines.append(
-                f"| {ICON[c['state']]} | `{name}` | {_cell(c.get('detail', ''))} "
+                f"| {ICON[c['state']]} | `{name}` | {_cell(detail)} "
                 f"| {f'{max(1, round(secs / 60))} min' if secs is not None else '–'} |"
             )
     if r.get("mode") == "weekly":
@@ -489,7 +523,7 @@ def job_section(key, r, why="", env=None, run="test"):
     return "\n".join(lines)
 
 
-def report(title, run_url, jobs, rule_rows=(), run="test", notes=()):
+def report(title, run_url, jobs, rule_rows=(), run="test", notes=(), urls=None):
     """The whole report: (state, markdown). The verdict, one table of every check
     item (a row a job, then the PR's own checks), the Env block once, then each
     job's detail. ``jobs``: [(key, result, why)]."""
@@ -505,7 +539,8 @@ def report(title, run_url, jobs, rule_rows=(), run="test", notes=()):
     lines += [f"| {ICON[s]} | {n} | {_cell(t)} |" for n, s, t in rows]
     lines += ["", *env_block(env), *notes]
     for key, r, why in jobs:
-        lines += [job_section(key, r, why, env, run), ""]
+        log_url = (urls or {}).get(job_name(key, r, run)) or run_url
+        lines += [job_section(key, r, why, env, run, log_url), ""]
     return overall, "\n".join(lines).rstrip("\n") + "\n"
 
 
@@ -582,7 +617,7 @@ def main():
 
     if args.model:
         r = load(results, args.model)
-        print(job_section(args.model, r))
+        print(job_section(args.model, r, log_url=run_url()))
         sys.exit(1 if job_summary(args.model, r)[0] == FAIL else 0)
 
     if args.nightly:
@@ -603,7 +638,9 @@ def main():
                 "(the weekly run).",
                 "",
             ]
-        overall, text = report(args.title, args.run_url, jobs, run=run, notes=notes)
+        overall, text = report(
+            args.title, args.run_url, jobs, run=run, notes=notes, urls=job_urls()
+        )
     else:
         scope = json.loads(Path(args.scope).read_text())
         rules = scope["rules"]
@@ -634,7 +671,12 @@ def main():
                     "",
                 ]
         overall, text = report(
-            "AMD PR test", args.run_url, jobs, rule_rows=rule_rows, notes=notes
+            "AMD PR test",
+            args.run_url,
+            jobs,
+            rule_rows=rule_rows,
+            notes=notes,
+            urls=job_urls(),
         )
     if args.out:
         Path(args.out).write_text(text, encoding="utf-8")

@@ -99,6 +99,8 @@ def planned(run, files, model):
 VERSIONS = {
     "SGLang": "abc1234 2026-12-01 x",
     "sgl-amd-mono": "def5678 2026-12-02 y",
+    "sgl-amd-mono baked into the image": "aaa1111 2026-11-30 z",
+    "SGLang image": "rocm/sgl-dev:x",
     "torch": "2.9",
 }
 
@@ -457,6 +459,13 @@ def test_a_pr_fails_on_the_unit_tests_it_breaks_not_on_its_base_branchs(
         "Failed files:<br>• `x.py` (1 case)<br>&nbsp;&nbsp;&nbsp;&nbsp;`TestA::test_a`"
         "<br><br>First error msg:<br>`boom`"
     )
+    # a pytest check that warns or fails links its job's log: the job's page in
+    # the report, the run's where the job is not known
+    urls = {"test (common)": "https://job/1"}
+    for known, link in ((urls, "https://job/1"), ({}, "https://run")):
+        text = report.report("t", "https://run", [("common", r, "")], urls=known)[1]
+        assert text.count("[Job log](") == 1
+        assert f"`boom`<br><br>[Job log]({link}) |" in text
     # the PR's own failure: the check fails, and the job stops there
     m = Mocked(tmp_path / "own", monkeypatch, "common", "pr", COMMON, fail)
     assert m.ran == ["unit-tests"] and "unit-tests-base" in m.cmds
@@ -478,6 +487,19 @@ def test_common_runs_the_same_tests_in_every_run(tmp_path, monkeypatch):
     assert " -k " not in pr
     m = Mocked(tmp_path, monkeypatch, "common", "nightly", COMMON_ON_MAIN)
     assert m.cmds["image-baked-mono-unit-tests"].endswith(" test/unit")
+    # the image-baked checks say which image, and which commit is in it
+    head = (
+        "Image `rocm/sgl-dev:x`<br>sgl-amd-mono in it: `aaa1111` (2026-11-30)<br><br>"
+    )
+    baked = m.run.result["checks"]["image-baked-mono-unit-tests"]["detail"]
+    assert baked == head + "1 test case in 1 file: all passed"
+    m = Mocked(
+        tmp_path / "m", monkeypatch, MODEL, "nightly", checks_for(MODEL, "nightly")
+    )
+    assert (
+        m.run.result["checks"]["image-baked-mono-server-startup"]["detail"]
+        == head + "ok"
+    )
 
 
 def test_a_job_reports_the_versions_it_ran_on(tmp_path, monkeypatch):

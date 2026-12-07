@@ -163,13 +163,17 @@ The Result of a check that runs pytest (`unit-tests`, `kernel-tests`,
 `server-tests`, `image-baked-mono-unit-tests`) has, in this order: the counts, in
 test cases (one a parametrization); in a PR's `unit-tests`, how many of the failed
 cases also fail on main; the failed files, each with its failed cases (5 files and
-10 cases a file at most; the files that passed are not listed); and the first
-error: the root cause, not an exception that wraps it, with the file and line of
-the checkout it was raised from. A real `unit-tests` row of a PR's `common`:
+10 cases a file at most; the files that passed are not listed); the first failed
+case's error: the root cause, not an exception that wraps it, with the file and
+line of the checkout it was raised from; and, when the check failed or warns, a
+link to the job's log (the job's page in the report, which reads the run's jobs
+once; the run's page in a job's own summary). The two image-baked checks start
+with the image and the sgl-amd-mono commit in it. A real `unit-tests` row of a
+PR's `common` (the link's run and job ids left out):
 
 | | Check | Result | Time |
 |---|---|---|---|
-| ⚠️ warn | `unit-tests` | 668 test cases in 26 files: 664 passed, 4 failed<br><br>The same 4 cases also fail on main (`4a15040`).<br><br>Failed files:<br>• `test_glm53_draft.py` (4 cases)<br>&nbsp;&nbsp;&nbsp;&nbsp;`test_the_step_tables_equal_the_torch_ops[seed-2-1]`<br>&nbsp;&nbsp;&nbsp;&nbsp;`test_the_step_tables_equal_the_torch_ops[seed-4-3]`<br>&nbsp;&nbsp;&nbsp;&nbsp;`test_the_step_tables_equal_the_torch_ops[seed-4-4]`<br>&nbsp;&nbsp;&nbsp;&nbsp;`test_the_step_tables_equal_the_torch_ops[seed-8-5]`<br><br>First error msg:<br>`ValueError: mask has unsupported dtype`<br>at `sgl_amd_mono/glm53/tables.py:85` | 3 min |
+| ⚠️ warn | `unit-tests` | 668 test cases in 26 files: 664 passed, 4 failed<br><br>The same 4 cases also fail on main (`4a15040`).<br><br>Failed files:<br>• `test_glm53_draft.py` (4 cases)<br>&nbsp;&nbsp;&nbsp;&nbsp;`test_the_step_tables_equal_the_torch_ops[seed-2-1]`<br>&nbsp;&nbsp;&nbsp;&nbsp;`test_the_step_tables_equal_the_torch_ops[seed-4-3]`<br>&nbsp;&nbsp;&nbsp;&nbsp;`test_the_step_tables_equal_the_torch_ops[seed-4-4]`<br>&nbsp;&nbsp;&nbsp;&nbsp;`test_the_step_tables_equal_the_torch_ops[seed-8-5]`<br><br>First error msg:<br>`ValueError: mask has unsupported dtype`<br>at `sgl_amd_mono/glm53/tables.py:85`<br><br>[Job log](https://github.com/sgl-project/sgl-amd-mono/actions/runs/RUN/job/JOB) | 3 min |
 
 A real report (from before `test (common)` ran `unit-tests` too):
 

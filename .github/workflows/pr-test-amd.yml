@@ -382,6 +382,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read # the run's jobs: the report links each job's log
       pull-requests: write
       statuses: write
     steps:

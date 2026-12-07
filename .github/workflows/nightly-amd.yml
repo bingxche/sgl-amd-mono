@@ -152,6 +152,9 @@ jobs:
     needs: [plan, test]
     if: always() && needs.plan.result == 'success'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read # the run's jobs: the report links each job's log
     steps:
       - uses: actions/checkout@v4
         with:
@@ -165,6 +168,7 @@ jobs:
 
       - name: Report
         env:
+          GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           # the models the run started: one without a result is reported, not dropped
           MATRIX: ${{ needs.plan.outputs.matrix }}

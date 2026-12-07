@@ -273,6 +273,17 @@ def failure_reason(el, src=""):
     return lines[0][:300], at
 
 
+def image_baked_head(versions):
+    """The first lines of an image-baked check's result: the image, and the
+    sgl-amd-mono commit in it ("sha date title" in ``versions``)."""
+    read = str(versions.get("sgl-amd-mono baked into the image") or "")
+    sha, date = [*read.split(), "?", "?"][:2]
+    return (
+        f"Image `{versions.get('SGLang image', '?')}`<br>"
+        f"sgl-amd-mono in it: `{sha}` ({date})<br><br>"
+    )
+
+
 class Run:
     def __init__(self, args):
         self.args = args
@@ -824,8 +835,8 @@ class Run:
 
     def image_baked_mono(self):
         """The sgl-amd-mono inside the SGLang image, the commit the image installs,
-        before main replaces it: (its checkout, its commit), or (None, why it is
-        not there). SGLang can add a field to an op that this commit does not set;
+        before main replaces it: (its checkout, the head of the check's result:
+        the image and that commit), or (None, why it is not there). SGLang can add a field to an op that this commit does not set;
         the two image-baked-mono checks catch it the day the image changes."""
         src = Path(IMAGE_BAKED_MONO_SRC)
         if not (src / "sgl_amd_mono").is_dir():
@@ -833,31 +844,29 @@ class Run:
         os.environ["SGLANG_AMD_MONO_CACHE_DIR"] = (
             "/tmp/sgl-amd-mono-cache-image-baked-mono"
         )
-        read = self.result.get("versions", {}).get("sgl-amd-mono baked into the image")
-        # "sha date", without the commit's title
-        return src, " ".join((read or "?").split()[:2])
+        return src, image_baked_head(self.result.get("versions", {}))
 
     def image_baked_mono_unit_tests(self, why):
         """The image's sgl-amd-mono: every test under its test/unit."""
-        src, commit = self.image_baked_mono()
+        src, head = self.image_baked_mono()
         if src is None:
-            return WARN, commit
+            return WARN, head
         name = "image-baked-mono-unit-tests"
         self.pytest(name, ["test/unit"], 1800, src=src)
         state, text = tests_result(self.result, name)
-        return state, f"`{commit}`: {text}"
+        return state, head + text
 
     def image_baked_mono_server_startup(self, why):
         """The model's server on the image's sgl-amd-mono, monokernels on."""
-        src, commit = self.image_baked_mono()
+        src, head = self.image_baked_mono()
         if src is None:
-            return WARN, commit
+            return WARN, head
         if why:
             return WARN, f"not run: {why}"
         if not all((src / "sgl_amd_mono" / p).is_dir() for p in self.m["packages"]):
-            return SKIP, f"`{commit}` predates this model"
+            return SKIP, head + "that commit predates this model"
         state, text = self.startup("image-baked-mono-server-startup")
-        return state, f"`{commit}`: {text}"
+        return state, head + text
 
     def unit_tests(self, why):
         """Every test under test/unit, in the real image on a GPU node: the verdict
