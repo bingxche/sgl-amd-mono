@@ -119,7 +119,10 @@ def accuracy_result(key, r):
                 f" (off: the monokernel-off reference of"
                 f" {off.get('measured', 'an earlier weekly run')})"
             )
-        if gate:
+        if gate and not (off.get("per_question") and on.get("per_question")):
+            states.append(FAIL)
+            parts.append(f"{head}; no per-question results to compare")
+        elif gate:
             lost, gained, p = mcnemar(
                 off.get("per_question", {}), on.get("per_question", {})
             )
@@ -261,7 +264,9 @@ def tests_result(r, name):
         return FAIL, "no test selected"
     known = [i for i in c.get("known_on_base") or [] if i in failed]
     state = PASS if not failed else WARN if len(known) == len(failed) else FAIL
-    if c.get("timeout"):
+    # 2 interrupted, 3 internal error, 4 usage error, a signal: not every test ran
+    aborted = c.get("rc") not in (None, 0, 1, 5, 124)
+    if c.get("timeout") or aborted:
         state = FAIL
     n = len(failed)
     counts = [f"{c['passed']} passed" if c["passed"] else ""]
@@ -275,6 +280,7 @@ def tests_result(r, name):
         f"file{'s' * (len(files) != 1)}: "
         + ("all passed" if counts == [f"{total} passed"] else ", ".join(counts))
         + (" (timed out)" if c.get("timeout") else "")
+        + (f" (**pytest exited {c['rc']}**: not every test ran)" if aborted else "")
     ]
     if not failed:
         return state, out[0]
@@ -309,8 +315,10 @@ def tests_result(r, name):
 
 
 def first_failure(c):
-    """A pytest run's first failed test: (its file, its error, where it was raised)."""
-    for i in (c.get("failed_ids") or [])[:1]:
+    """A pytest run's first failed test, one the base branch does not have if there
+    is one: (its file, its error, where it was raised)."""
+    known = set(c.get("known_on_base") or [])
+    for i in sorted(c.get("failed_ids") or [], key=lambda i: i in known)[:1]:
         why = (c.get("failed_why") or c.get("failed_msgs") or {}).get(i, "")
         return _test_file(i), why[:300], (c.get("failed_at") or {}).get(i, "")
     return "", "", ""
@@ -385,6 +393,9 @@ def job_summary(key, r):
             return FAIL, f"`{name}` failed: {why[:300]}"
     if r.get("error") or not checks:
         return FAIL, r.get("error") or "the job ran no check"
+    for name, c in checks.items():
+        if c["state"] == NOT_RUN:
+            return FAIL, f"`{name}` did not run: {c.get('detail', '')}"
     done = [c for c in checks.values() if c["state"] in (PASS, WARN)]
     warned = [n for n, c in checks.items() if c["state"] == WARN]
     passed = len(done) - len(warned)
@@ -631,7 +642,11 @@ def main():
         # (a result names its run; a run without one is the nightly)
         run = next((r["mode"] for _, r, _ in jobs if r.get("mode")), "nightly")
         notes = []
-        if not any("server-speed" in r.get("checks", {}) for _, r, _ in jobs):
+        if not any(
+            n in r.get("checks", {})
+            for _, r, _ in jobs
+            for n in ("server-speed", "server-accuracy")
+        ):
             notes = [
                 "The nightly does not run `server-speed` or `server-accuracy`. Those "
                 "run on every PR that changes a model, and on main every Saturday "

@@ -114,7 +114,6 @@ jobs:
       matrix: ${{ steps.scope.outputs.matrix }}
       common_checks: ${{ steps.scope.outputs.common_checks }}
       has_models: ${{ steps.scope.outputs.has_models }}
-      title_type: ${{ steps.scope.outputs.title_type }}
       pr: ${{ steps.pr.outputs.pr }}
       pr_sha: ${{ steps.pr.outputs.pr_sha }}
       base_sha: ${{ steps.pr.outputs.base_sha }}

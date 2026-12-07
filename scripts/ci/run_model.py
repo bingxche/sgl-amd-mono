@@ -400,7 +400,8 @@ class Run:
         xml = self.logs / f"{name}.xml"
         x = "-x " if first_failure else ""
         rc = self.sh(
-            f"python3 -m pytest -v -rA --junitxml={xml} {x}" + " ".join(files),
+            f"python3 -m pytest -v -rA --continue-on-collection-errors --junitxml={xml} {x}"
+            + " ".join(files),
             name,
             cwd=src,
             timeout=timeout,
@@ -413,7 +414,10 @@ class Run:
             # the way its call failed
             state = {}
             for case in ET.parse(xml).getroot().iter("testcase"):
-                tid = f"{case.get('classname')}::{case.get('name')}"
+                cls, fn = case.get("classname"), case.get("name")
+                if not fn:  # the empty entry pytest writes when it is interrupted
+                    continue
+                tid = f"{cls}::{fn}" if cls else fn  # no class: a collection error
                 bad = [c for c in case if c.tag in ("failure", "error")]
                 if bad:
                     state[tid] = "failed"
@@ -497,6 +501,7 @@ class Run:
             if p.poll() is not None:
                 self.log(f"server {side} exited {p.returncode} during startup")
                 self.start_failure = f"exited {p.returncode} during startup"
+                self.stop(p)
                 return None, model, args
             try:
                 if requests.get(
@@ -882,7 +887,7 @@ class Run:
             try:
                 self.install(a.base)
                 self.pytest("unit-tests-base", ["test/unit"], 1800, src=a.base)
-            except RuntimeError as e:  # no base to compare with: every failure counts
+            except (RuntimeError, ET.ParseError) as e:  # no base: every failure counts
                 self.log(f"unit-tests on the base branch: {e}")
             theirs = self.result["tests"].get("unit-tests-base", {}).get("failed_msgs")
             mine["known_on_base"] = sorted(
@@ -937,7 +942,8 @@ class Run:
         )
 
     def kernel_speed(self, why):
-        """The model's kernel timing scripts: shown in the report, not judged. A PR
+        """The model's kernel timing scripts: the timings are shown, not judged; a
+        script of the PR that exits non-zero fails the check. A PR
         whose job also measures server-speed (its code changed) times the base
         branch too."""
         a = self.args
@@ -947,9 +953,12 @@ class Run:
         self.timing("pr", a.pr)
         sides = "the PR" if a.mode == "pr" else "main"
         if a.mode == "pr" and "server-speed" in self.checks and self.base_has_package():
-            self.install(a.base)
-            self.timing("base", a.base)
-            sides = "the base branch and the PR"
+            try:
+                self.install(a.base)
+                self.timing("base", a.base)
+                sides = "the base branch and the PR"
+            except RuntimeError as e:  # server-speed fails on it, not this check
+                self.log(f"kernel-speed on the base branch: {e}")
         bad = [x["cmd"] for x in self.result["kernel_speed"]["pr"] if x["rc"]]
         if bad:
             return FAIL, f"failed: `{bad[0]}`"

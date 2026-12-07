@@ -17,7 +17,7 @@ log, the report, `result.json` and the log files (`CHECKS` in `models.py`).
 | --- | --- |
 | `unit-tests` | `pytest test/unit`, every file: the Python logic (contract, specs, forward drift, digests) |
 | `kernel-tests` | the job's kernel test files (`kernel_tests` in `models.py`; `COMMON_KERNEL_TESTS` in `common`) |
-| `kernel-speed` | the kernel timing scripts (`microbench`); shown, not judged |
+| `kernel-speed` | the kernel timing scripts (`microbench`); the timings are shown, not judged |
 | `server-startup` | the server with the monokernels on: it starts, logs its routing lines and answers 8 requests |
 | `server-tests` | the model's `test/e2e/test_*_server.py` (`e2e_tests`) |
 | `server-speed` | median TPOT of a fixed-length load (InferenceX 8k/1k) at every `concurrency` of the model (a loss gates at its `gate_concurrency`): a PR against its base, main against monokernels off |
