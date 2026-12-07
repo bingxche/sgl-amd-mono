@@ -35,14 +35,14 @@ after, on that commit: `image-baked-mono-unit-tests` (in `common`) and
 | `unit-tests (CPU)`, every push | ✓ | | | | | | |
 | `common`, in every run | ✓ | ✓ | | | | | |
 | PR: only the model's tests changed | | ✓ | ✓ | ✓ | ✓ | | |
-| PR: shared code changed, or code in more than 3 models | | ✓ | ✓ | ✓ | ✓ | ✓ | |
+| PR: shared code changed, or code of more than 3 models | | ✓ | ✓ | ✓ | ✓ | ✓ | |
 | PR: the model's own code changed | | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | nightly | | ✓ | ✓ | ✓ | ✓ | | |
 | weekly | | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 
-- `common` is the same job in the PR test, the nightly and the weekly: all of
-  `test/unit` and every test of the three shared kernel test files, in the SGLang
-  image on a GPU node. Its `unit-tests` is the verdict on the unit tests.
+- `common` runs the same two checks in the PR test, the nightly and the weekly: all
+  of `test/unit` and every test of the three shared kernel test files, in the SGLang
+  image on a GPU node (the nightly and weekly add `image-baked-mono-unit-tests`). Its `unit-tests` is the verdict on the unit tests.
 - `unit-tests (CPU)` is a fast first look, on every push, with no label. It runs
   the `test/unit` tests that need neither AITER nor a GPU, against the SGLang
   source of the newest ROCm image: on main (2026-12-07) 562 passed, 14 skipped,
@@ -53,8 +53,9 @@ after, on that commit: `image-baked-mono-unit-tests` (in `common`) and
 - A PR test stops at its first failed check: the checks after it are not run (⏭️),
   and `server-tests` runs with `pytest -x`. The nightly and weekly run every check,
   without `-x`.
-- `kernel-tests` sweeps every width in the weekly run only; the others run the
-  widths each test picks as representative (`MONO_CI_QUICK_KERNELS=1`).
+- Outside the weekly run, `kernel-tests` runs with `MONO_CI_QUICK_KERNELS=1`: the
+  tests that read it (DeepSeek-V4.1's and GLM-5.3's) check the widths they pick as
+  representative; the weekly run sweeps every width.
 - `scope.py` (PR) and `models.py nightly|weekly` write each job's list;
   `run_model.py --checks` runs it; `report.py` prints one check table a job, one
   row a check. A check that is not in a job's list is not in its table: in the PR
@@ -124,8 +125,8 @@ Weekly CI (Saturdays) = nightly + the models marked weekly + server-speed + serv
   changes, and the other checks catch that the day it does. Run by hand, `models` picks the models
   (list `common` for `image-baked-mono-unit-tests`, `unit-tests` and the common
   `kernel-tests`), and `speed` and
-  `accuracy` add those two checks. A run from a branch other than `main` has its
-  own concurrency group: it waits for the runners, never cancels a scheduled
+  `accuracy` add those two checks. A run from a branch other than `main`, unless
+  `weekly` is ticked, has its own concurrency group: it waits for the runners, never cancels a scheduled
   nightly waiting to start, nor is cancelled by one.
 - **Weekly**: Saturdays, the nightly's models and those marked `weekly`
   (GLM-5.3-Flash, Qwen3.5-397B-A17B, Qwen3.8-2.4T-A95B, Kimi-K3.1, Muse-Spark,
@@ -266,21 +267,23 @@ holding both GPU runners for hours:
 ### Which models
 
 `scope.py` maps a PR's changed files to models (`models.py`) and gives each its
-checks (the table above). The PR test runs only the models InferenceX still
-benchmarks (the "default" models of
-<https://inferencex.semianalysis.com/infx/inference>). An entry with `"pr": False`
-is not in it: a model InferenceX lists as deprecated (DeepSeek-V4-Pro,
-Kimi-K3), one InferenceX does not benchmark (Qwen3.8-2.4T-A95B) or one whose
-checkpoint is not on the CI nodes. A dispatch with
+checks (the table above). The PR test runs every entry but those with
+`"pr": False`: a model InferenceX lists as deprecated (DeepSeek-V4-Pro, Kimi-K3),
+one InferenceX does not benchmark (Qwen3.8-2.4T-A95B), or one whose checkpoint is
+not on the CI nodes and that has no kernel tests of its own (GLM-5.3 MXFP4 TP8,
+Kimi-K3 Quark). Entries with kernel tests but no checkpoint on the nodes
+(Muse-Spark, MiniMax-M3.1-Flash, GLM-5.3 MXFP4 TP2) stay in; their server checks
+warn. A dispatch with
 `models` still runs it, and the weekly run runs those it lists. Of the others:
 
 - a model whose own package code (`sgl_amd_mono/<pkg>/`) changed runs every check;
 - a change to `sgl_amd_mono/common/`, `sgl_amd_mono/__init__.py` or
   `pyproject.toml` runs every model, with `server-speed` and no
-  `server-accuracy`;
-- so does each model of a PR whose package code changes in more than
-  `MAX_MODELS_MEASURED` (3) models, such as a refactor or an API move across
-  packages: `server-accuracy` on every model would hold both GPU runners for most
+  `server-accuracy` (a model whose own code also changed keeps every check);
+- so does each model of a PR whose package code is served by more than
+  `MAX_MODELS_MEASURED` (3) of the PR test's entries, such as a refactor or an API
+  move across packages (`sgl_amd_mono/glm53/` alone serves three: `glm53`,
+  `glm52_mxfp4`, `glm53_mxfp4_tp2`): `server-accuracy` on every model would hold both GPU runners for most
   of a day. To run it on such a PR anyway, run the workflow by hand with `models`;
 - a model whose tests changed (`test/...`) but not its package code runs neither:
   the served kernels are the base branch's;
@@ -288,7 +291,8 @@ checkpoint is not on the CI nodes. A dispatch with
 
 ### Sides
 
-Every server is the model's recipe under `test/e2e`, from the PR. `run_model.py`
+Every server is the model's recipe under `test/e2e`, from the PR (or `env` and
+`args` in `models.py`, for an entry without a recipe). `run_model.py`
 installs each checkout in turn over the image's sgl-amd-mono and serves it on
 these sides:
 
@@ -324,14 +328,17 @@ its `server-speed` is compared against the off side.
 
 ## The gate
 
-The PR test's status fails when a check fails:
+A PR's two statuses fail when a check fails. `unit-tests (CPU)`, its own status:
 
 - `unit-tests (CPU)`: a unit test fails that does not fail the same way on the
   PR's merge-base. `cpu_tests.py` runs `test/unit` on both: a failure the base has
   too, with the same message (paths and addresses masked), is the base branch's and
   is named, not failed; a PR that makes a failing test fail differently (a new
   hash in a drift test, a worse value) is held to it. A test that fails only for
-  want of AITER or a GPU is named and left to `common`;
+  want of AITER or a GPU is named and left to `common`.
+
+`AMD PR test`:
+
 - `unit-tests` in a PR's `common`: the same rule, in the image. Only when a test
   fails, `run_model.py` runs `test/unit` of the base branch too
   (`run_model.same_failure`, the function the CPU job uses): a failure the base
@@ -358,8 +365,8 @@ The PR test's status fails when a check fails:
 - a check raised an error, a check did not run with no failed check before it,
   the job ended before its checks finished, or a job
   never started because `test (common)` failed;
-- the PR changes existing lines of `.github/CODEOWNERS` (a new model's added
-  owner line is a warning for the reviewer).
+- the PR adds or deletes `.github/CODEOWNERS`, or changes its existing lines (a
+  new model's added owner line is a warning for the reviewer).
 
 Before the nightly or weekly run installs main, the two image-baked-mono checks test the
 image's own copy (`/sgl-workspace/sgl-amd-mono`): `image-baked-mono-unit-tests` runs its
@@ -373,9 +380,10 @@ with `accuracy` holds each on score to the model's `baseline` in `models.py`:
 GSM8K below it fails, the other benchmarks warn. A benchmark without a baseline is
 compared with the monokernel-off reference instead. Each weekly report suggests
 baselines (the off score less the benchmark's margin) to copy into `models.py`.
-The weekly run gates on GSM8K's on and off test like the PR test; GPQA, AIME26
-and MMMU-Pro have too few questions to gate on, so a score more than its `warn`
-margin below the off run's is a warning, as is a slowdown with the monokernels on.
+The weekly run gates on GSM8K's on and off test like the PR test; in the weekly,
+GPQA, AIME26 and MMMU-Pro have too few questions to gate on (GPQA gates only in a
+PR with `run-ci-extra`), so a score more than its `warn` margin below the off
+run's is a warning, as is a slowdown with the monokernels on.
 
 Warnings do not fail it: a model without a checkpoint on the CI nodes, a GPU the
 nodes do not have, a model whose SGLang support has not merged (`blocked`), a
@@ -421,7 +429,8 @@ and the reviewer verifies them. OCRBench and LiveCodeBench are not in the CI yet
   Shared storage reads too slowly to load servers from, so a job first mirrors its
   model's checkpoints to the node's local disk (once; again when the source's
   config or index changes) and the container sees the mirror at the same paths.
-  `CI_STAGE_ONLY=1` makes a job only fill the mirror; with `CI_MODEL=all` it fills
+  `CI_STAGE_ONLY=1` makes a job only fill the mirror; for the model `all`
+  (`CI_STAGE_ONLY=1 slurm_launch.sh all ...`) it fills
   it with every checkpoint the library supports (`CHECKPOINTS` in `models.py`). A
   checkpoint kept elsewhere on the cluster is listed in the runner account's
   `~/.sgl_amd_mono_ci/checkpoint_sources`, one `<path in models.py> <where it is>`

@@ -228,8 +228,9 @@ A reviewer checks each of these on every kernel PR:
 run when, which models a PR runs (`scripts/ci/models.py`), the nightly and weekly
 runs, and the gate. In short, with `run-ci` the PR test runs `unit-tests` and the shared
 `kernel-tests` (the `common` job), then, for each model the PR touches: `server-startup`, `server-tests`, `kernel-tests` and `kernel-speed`,
-then `server-speed` against the base branch and `server-accuracy` (GSM8K with the
-monokernels on and off) when the model's code changed. It stops at the first
+then `server-speed` against the base branch when the model's or the shared code
+changed, and `server-accuracy` (GSM8K with the monokernels on and off) when the
+model's own code changed. It stops at the first
 check that fails. It fails on a failing test, a server that logs no routing, a significant
 GSM8K loss with the monokernels on, or a median TPOT more than 5% worse than
 the base branch at a covered concurrency.
@@ -240,7 +241,7 @@ the base branch at a covered concurrency.
   admission and each refusal reason, the plan and its widths, and the SGLang
   contract.
 - **Kernel tests** compare each launch with SGLang's reference ops at every TP
-  size and every width the spec declares (a PR run and the nightly sample the widths; the
+  size and every width the spec declares (with `MONO_CI_QUICK_KERNELS=1` a PR run and the nightly may sample the widths; the
   weekly run sweeps them). Add a test of the graph replay across widths, and of the
   fail-stop: inject a stall on one rank and require every rank to stop.
 - **Serving tests** launch the model's recipe with and without
