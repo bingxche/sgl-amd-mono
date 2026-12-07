@@ -20,8 +20,8 @@ log, the report, `result.json` and the log files (`CHECKS` in `models.py`).
 | `kernel-speed` | the kernel timing scripts (`microbench`); the timings are shown, not judged |
 | `server-startup` | the server with the monokernels on: it starts, logs its routing lines and answers 8 requests |
 | `server-tests` | the model's `test/e2e/test_*_server.py` (`e2e_tests`) |
-| `server-speed` | median TPOT of a fixed-length load (InferenceX 8k/1k) at every `concurrency` of the model (a loss gates at its `gate_concurrency`): a PR against its base, main against monokernels off |
 | `server-accuracy` | sgl-eval (GSM8K; GPQA too with `run-ci-extra`; every benchmark weekly), monokernels on against off |
+| `server-speed` | median TPOT of a fixed-length load (InferenceX 8k/1k) at every `concurrency` of the model (a loss gates at its `gate_concurrency`): a PR against its base, main against monokernels off |
 
 The nightly and weekly run two more, on the sgl-amd-mono commit baked into the
 SGLang image (what a user of that image runs). Each is the check it is named
@@ -30,12 +30,12 @@ after, on that commit: `image-baked-mono-unit-tests` (in `common`) and
 
 **3. One table says which checks a job runs.**
 
-| Job | unit-tests | kernel-tests | kernel-speed | server-startup | server-tests | server-speed | server-accuracy |
+| Job | unit-tests | kernel-tests | kernel-speed | server-startup | server-tests | server-accuracy | server-speed |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `unit-tests (CPU)`, every push | ✓ | | | | | | |
 | `common`, in every run | ✓ | ✓ | | | | | |
 | PR: only the model's tests changed | | ✓ | ✓ | ✓ | ✓ | | |
-| PR: shared code changed, or code of more than 3 models | | ✓ | ✓ | ✓ | ✓ | ✓ | |
+| PR: shared code changed, or code of more than 3 models | | ✓ | ✓ | ✓ | ✓ | | ✓ |
 | PR: the model's own code changed | | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | nightly | | ✓ | ✓ | ✓ | ✓ | | |
 | weekly | | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
@@ -49,7 +49,7 @@ after, on that commit: `image-baked-mono-unit-tests` (in `common`) and
   and 38 need AITER or a GPU. Those 38 are named, not failed, and run in `common`
   after the label. So a green CPU job does not replace `common`.
 - A model's job runs them in this order: `[image-baked-mono-server-startup →] server-startup →
-  server-tests → kernel-tests → kernel-speed → [server-speed → server-accuracy]`.
+  server-tests → kernel-tests → kernel-speed → [server-accuracy → server-speed]`.
 - A PR test stops at its first failed check: the checks after it are not run (⏭️),
   and `server-tests` runs with `pytest -x`. The nightly and weekly run every check,
   without `-x`.
@@ -76,8 +76,8 @@ PR CI
         ├─ server-tests ................ test/e2e/test_<model>_server.py
         ├─ kernel-tests ................ test/kernels/test_<model>_*.py
         ├─ kernel-speed ................ test/kernels/<model>/ timing scripts
-        ├─ server-speed ................ no test file: load test against the base branch (code changed)
-        └─ server-accuracy ............. no test file: GSM8K, monokernels on vs off (the model's own code changed)
+        ├─ server-accuracy ............. no test file: GSM8K, monokernels on vs off (the model's own code changed)
+        └─ server-speed ................ no test file: load test against the base branch (code changed)
 
 Nightly CI                   main + the newest SGLang image; a failed check stops nothing
 ├─ nightly (common)
@@ -219,7 +219,7 @@ A real report (from before `test (common)` ran `unit-tests` too):
 |---|---|---|---|
 | ✅ pass | `server-startup` | TP4: 8 requests answered; `monokernel glm53_flash_hip on gfx950 runs decode steps of batch size [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16] (16 of 22 captured decode graphs); every other step runs the standard path` | 5 min |
 | ❌ fail | `server-tests` | 5 test cases in 1 file: 4 passed, **1 failed**<br><br>Failed files:<br>• `test_glm53_flash_server.py` (1 case)<br>&nbsp;&nbsp;&nbsp;&nbsp;`TestMonokernelCheck::test_each_covered_layer_within_its_numerics`<br><br>First error msg:<br>`monokernel check violation: layer 21 kda.streams.cosine = 0.947038, bound 0.95`<br>at `test/e2e/test_glm53_flash_server.py:219` | 13 min |
-| ⏭️ not run | `kernel-tests`, `kernel-speed`, `server-speed`, `server-accuracy` | `server-tests` failed | – |
+| ⏭️ not run | `kernel-tests`, `kernel-speed`, `server-accuracy`, `server-speed` | `server-tests` failed | – |
 ```
 
 The PR test's GPU jobs share the two runners with the nightly and with each

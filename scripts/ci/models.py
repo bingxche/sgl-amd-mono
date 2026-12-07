@@ -78,8 +78,8 @@ CHECKS = {
     "server-tests": "the model's test/e2e/test_*_server.py",
     "kernel-tests": "the job's kernel test files (`kernel_tests`; `COMMON_KERNEL_TESTS` in `common`)",
     "kernel-speed": "the kernel timing scripts (`microbench`); the timings are shown, not judged",
-    "server-speed": "median TPOT of the fixed-length load (InferenceX 8k/1k) at every `concurrency` of the model; a loss gates at its `gate_concurrency`: the PR against its base, main against the monokernel-off reference",
     "server-accuracy": "sgl-eval benchmarks, monokernels on against off",
+    "server-speed": "median TPOT of the fixed-length load (InferenceX 8k/1k) at every `concurrency` of the model; a loss gates at its `gate_concurrency`: the PR against its base, main against the monokernel-off reference",
 }
 
 
@@ -101,10 +101,10 @@ def checks_for(
         "kernel-tests",
         "kernel-speed",
     ]
-    if speed or run == "weekly":
-        checks.append("server-speed")
     if accuracy or run == "weekly":
         checks.append("server-accuracy")
+    if speed or run == "weekly":
+        checks.append("server-speed")
     return checks
 
 
