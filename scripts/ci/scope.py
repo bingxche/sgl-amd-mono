@@ -21,7 +21,6 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from models import (  # noqa: E402
     GAIN_TYPES,
-    MAX_MODELS_MEASURED,
     MODELS,
     SHARED_PATHS,
     checks_for,
@@ -69,8 +68,7 @@ def models_for(files):
 
     * its own package code (``sgl_amd_mono/<pkg>/``) changed: server-speed and
       server-accuracy;
-    * shared code changed (every model runs, and ``common``), or code changed in
-      more than ``MAX_MODELS_MEASURED`` models (a refactor): server-speed;
+    * shared code changed (every model runs, and ``common``): server-speed;
     * only its tests changed: neither, which would measure the same kernels as
       the base branch.
 
@@ -95,26 +93,12 @@ def models_for(files):
         models = {k: (f"{why}; {SPEED_ONLY}", True, False) for k in PR_MODELS}
         models["common"] = (why, False, False)
     touched = {key: m for key, m in PR_MODELS.items() if set(m["packages"]) & code}
-    if len(touched) > MAX_MODELS_MEASURED:
-        why = f"code changed in {len(touched)} models, more than {MAX_MODELS_MEASURED}"
-        models.setdefault("common", (why, False, False))
-        models.update(
-            {
-                key: (
-                    f"{why}; {SPEED_ONLY}",
-                    True,
-                    False,
-                )
-                for key in touched
-            }
-        )
-    else:
-        models.update(
-            {
-                key: (f"{changed_in(m, code)} changed", True, True)
-                for key, m in touched.items()
-            }
-        )
+    models.update(
+        {
+            key: (f"{changed_in(m, code)} changed", True, True)
+            for key, m in touched.items()
+        }
+    )
     if models:
         return models
     left_out = sorted(
