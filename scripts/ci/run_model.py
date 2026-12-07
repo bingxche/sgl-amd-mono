@@ -870,7 +870,7 @@ class Run:
 
     def unit_tests(self, why):
         """Every test under test/unit, in the real image on a GPU node: the verdict
-        (the CPU job, cpu_tests.py, is a PR's first look, on other versions). A PR
+        (the CPU job, cpu_tests.py, is a PR's first look, without AITER). A PR
         fails on the failures it adds: a test that fails the same way on its base
         branch is named, and is the base branch's."""
         a = self.args

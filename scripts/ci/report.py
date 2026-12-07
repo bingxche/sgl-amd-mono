@@ -435,7 +435,7 @@ def job_section(key, r, why="", env=None, run="test", log_url=""):
     node = "-".join(str(r.get("node", "")).split("-")[-2:])
     lines = [f"### {job_name(key, r, run)}" + (f" · node {node}" if node else ""), ""]
     if r.get("not_run"):
-        # `common` failed, or the CPU unit tests had: this one never started
+        # `common` failed: this one never started
         return "\n".join([*lines, f"⏭️ Not run: {r['not_run']}."])
     if why and why not in ("requested", "every PR runs it before its models"):
         lines += [f"Runs because {why}.", ""]

@@ -4,7 +4,7 @@ fast first look: the verdict is ``unit-tests`` in ``common``, in the SGLang imag
     python scripts/ci/cpu_tests.py --pr pr --base base --out cpu-tests
 
 Runs ``pytest test/unit`` in the PR's checkout and, with ``--base``, in its base
-branch's, against the same SGLang and AITER sources, and fails on the PR's
+branch's, against the same SGLang source (``PYTHONPATH``), and fails on the PR's
 new failures only: a test that fails on the base branch too, with the same message
 (``run_model.same_failure``), is the base branch's. A push to main is compared with the
 commit before it. Without ``--base`` (a branch's first push) every failure fails.
@@ -23,12 +23,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from run_model import failure_signature, same_failure  # noqa: E402
 
 TIMEOUT = 1800
-# a failure that only says this runner has no GPU or no ROCm install: `common` runs
-# such a test, in the SGLang image. (A missing aiter module is no excuse:
-# AITER's sources are on the path, so that is the PR's import.)
+# a failure that only says this runner lacks AITER or a GPU: `common` runs such a
+# test, in the SGLang image
 NEEDS_GPU = re.compile(
-    r"No CUDA GPUs are available|Torch not compiled with CUDA enabled"
-    r"|Found no NVIDIA driver|no HIP GPUs|ROCm version file not found"
+    r"No module named '(aiter|flydsl\._mlir)|No CUDA GPUs are available"
+    r"|Torch not compiled with CUDA enabled|Found no NVIDIA driver|no HIP GPUs"
 )
 
 
@@ -104,12 +103,11 @@ def main():
     pr = run_unit(Path(args.pr), out / "unit-tests-pr.xml")
     base = run_unit(Path(args.base), out / "unit-tests-base.xml") if args.base else None
     sglang = os.environ.get("SGLANG_SHA", "?")
-    aiter = os.environ.get("AITER_SHA", "?")
 
     lines = [
         "## unit-tests (CPU)",
         "",
-        f"`test/unit` on CPU against SGLang `{sglang}` and AITER `{aiter}`: "
+        f"`test/unit` on CPU against SGLang `{sglang}`: "
         f"{pr['passed']} passed, {pr['failed']} failed, {pr['skipped']} skipped "
         f"(pytest exit {pr['rc']}).",
         "",
@@ -122,7 +120,7 @@ def main():
         )
         print("\n".join(lines))
         return 1
-    # what this runner cannot run (no GPU, no ROCm) is `common`'s to judge, in the
+    # what this runner cannot run (no AITER, no GPU) is `common`'s to judge, in the
     # SGLang image on a GPU node: a new test that needs them does not fail here
     gpu_only = sorted(pr["gpu_only"])
     failed = sorted(i for i in pr["failed_msgs"] if i not in gpu_only)
@@ -148,7 +146,7 @@ def main():
         return 1
     if gpu_only:
         lines.append(
-            f"➖ {len(gpu_only)} need a GPU or ROCm; `test (common)` runs them, in the SGLang image: {_names(gpu_only)}"
+            f"➖ {len(gpu_only)} need AITER or a GPU; `test (common)` runs them, in the SGLang image: {_names(gpu_only)}"
         )
     if known:
         lines.append(

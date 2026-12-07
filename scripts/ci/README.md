@@ -44,14 +44,10 @@ after, on that commit: `image-baked-mono-unit-tests` (in `common`) and
   `test/unit` and every test of the three shared kernel test files, in the SGLang
   image on a GPU node. Its `unit-tests` is the verdict on the unit tests.
 - `unit-tests (CPU)` is a fast first look, on every push, with no label. It runs
-  the same `test/unit` against the SGLang and AITER sources of the newest ROCm
-  image, but not in that image: AITER's Python sources are on the path with nothing
-  built, and torch and triton are the versions pip installs. The two can disagree.
-  On one commit (2026-12-06) the CPU job had 660 passed and 8 skipped, and the
-  image 664 passed and 4 failed: the 8 need the built AITER, and the 4 fail only
-  with the image's triton. So a green CPU job does not replace `common`. A test
-  that needs a GPU or a ROCm install at import time is excused on the CPU job
-  and runs in `common`.
+  the `test/unit` tests that need neither AITER nor a GPU, against the SGLang
+  source of the newest ROCm image: on main (2026-12-07) 562 passed, 14 skipped,
+  and 38 need AITER or a GPU. Those 38 are named, not failed, and run in `common`
+  after the label. So a green CPU job does not replace `common`.
 - A model's job runs them in this order: `[image-baked-mono-server-startup →] server-startup →
   server-tests → kernel-tests → kernel-speed → [server-speed → server-accuracy]`.
 - A PR test stops at its first failed check: the checks after it are not run (⏭️),
@@ -69,7 +65,7 @@ after, on that commit: `image-baked-mono-unit-tests` (in `common`) and
 ```
 PR CI
 ├─ unit-tests (CPU)          every push, no label
-│    └─ unit-tests ..................... test/unit/*
+│    └─ unit-tests ..................... test/unit/*, the tests that need no AITER or GPU
 └─ with the run-ci label, on the GPU nodes
    ├─ test (common)          the same checks as nightly (common), less the image-baked one
    │    ├─ unit-tests .................. test/unit/*, in the SGLang image
@@ -247,17 +243,14 @@ cancelled this way.
 The CPU job and the GPU jobs are two workflows. `cpu-tests.yml` runs
 `unit-tests (CPU)` on every push to a PR, with no label (a `pull_request` run: no
 secret, a read-only token; a first-time contributor's run waits for a maintainer's
-approval in the Actions tab). It tests against what is inside the newest ROCm
-image: its SGLang commit (`image_sglang.py`; `SGLANG_FALLBACK_REF` if Docker Hub
-cannot be read), the AITER commit that SGLang's `docker/rocm.Dockerfile` builds,
-and the FlyDSL version that AITER pins. Its torch is the version SGLang's metadata
-pins, not the image's ROCm build. The job fails when AITER's sources do not import.
+approval in the Actions tab). It tests against the SGLang commit inside the newest
+ROCm image (`image_sglang.py`; `SGLANG_FALLBACK_REF` if Docker Hub cannot be read),
+without AITER.
 
-The PR test does not wait for it. Each GPU job looks once, as it starts, at the
-`unit-tests (CPU)` check of the PR's head (`cpu_result.py`): if it has already
-failed, the job stops before it takes a node and says so. Any other state (passed,
-still running, waiting for approval, no run) lets the job run, so a PR's status
-is both checks: `unit-tests (CPU)` and `AMD PR test`.
+The PR test does not look at it: a PR's status is both checks, `unit-tests (CPU)`
+and `AMD PR test`. `unit-tests` in `test (common)` gives the verdict on the unit
+tests a few minutes after the label, and a failed `common` keeps the model jobs
+from starting.
 
 The GPU jobs start one after another, so a PR that breaks something fails without
 holding both GPU runners for hours:
@@ -338,7 +331,7 @@ The PR test's status fails when a check fails:
   too, with the same message (paths and addresses masked), is the base branch's and
   is named, not failed; a PR that makes a failing test fail differently (a new
   hash in a drift test, a worse value) is held to it. A test that fails only for
-  want of a GPU or a ROCm install is named and left to `common`;
+  want of AITER or a GPU is named and left to `common`;
 - `unit-tests` in a PR's `common`: the same rule, in the image. Only when a test
   fails, `run_model.py` runs `test/unit` of the base branch too
   (`run_model.same_failure`, the function the CPU job uses): a failure the base
@@ -360,7 +353,7 @@ The PR test's status fails when a check fails:
   the monokernels on: of the questions the on and off runs answer differently, the
   on run gets more wrong, and an exact one-sided McNemar test gives p < 0.05;
 - a check raised an error, the job ended before its checks finished, or a job
-  never started because `test (common)` failed or the CPU unit tests had;
+  never started because `test (common)` failed;
 - the PR changes existing lines of `.github/CODEOWNERS` (a new model's added
   owner line is a warning for the reviewer).
 

@@ -13,9 +13,7 @@ import types
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-import cpu_result
 import cpu_tests
-import image_sglang
 import pytest
 import report
 import run_model
@@ -388,54 +386,10 @@ def test_a_speed_loss_fails_a_pr_at_a_gate_concurrency_alone():
     ) == (1.0, outside)
 
 
-def test_a_gpu_job_stops_only_when_the_cpu_unit_tests_have_failed():
-    def run(conclusion, status="completed", started="2026-12-05T01:00:00Z"):
-        return {
-            "name": cpu_result.CHECK,
-            "status": status,
-            "conclusion": conclusion,
-            "started_at": started,
-        }
-
-    assert cpu_result.verdict([run("failure")])[0]
-    for runs in (
-        [],
-        [run("success")],
-        [run(None, "in_progress")],
-        [run(None, "queued")],
-        [run("cancelled")],
-        [run("failure"), run("success", started="2026-12-05T02:00:00Z")],
-        [{**run("failure"), "name": "lint"}],
-    ):
-        assert not cpu_result.verdict(runs)[0], runs
-    # the job that other workflows and this script look for
-    jobs = yaml.safe_load(
-        (REPO / ".github/workflows/cpu-tests.yml").read_text(encoding="utf-8")
-    )["jobs"]
-    assert [j["name"] for j in jobs.values()] == [cpu_result.CHECK]
-
-
-def test_the_cpu_job_reads_the_images_pins(tmp_path):
-    dockerfile, requirements = (
-        tmp_path / "rocm.Dockerfile",
-        tmp_path / "requirements.txt",
-    )
-    dockerfile.write_text(
-        f'FROM base AS gfx950\nENV AITER_COMMIT_DEFAULT="{"a" * 40}"\n'
-        f'FROM $BASE AS gfx950-rocm1000\nENV BUILD_TRITON="1"\n'
-        f'ENV AITER_COMMIT_DEFAULT="{"b" * 40}"\n'
-        f'FROM $BASE AS gfx1250-rocm1000\nENV AITER_COMMIT_DEFAULT="{"c" * 40}"\n'
-    )
-    requirements.write_text('pytest==9.0.3\nflydsl==0.4.2; sys_platform != "win32"\n')
-    assert image_sglang.pin("aiter", dockerfile) == "b" * 40
-    assert image_sglang.pin("flydsl", requirements) == "0.4.2"
-    with pytest.raises(SystemExit):
-        image_sglang.pin("aiter", requirements)
-
-
-def test_only_a_missing_gpu_or_rocm_excuses_a_unit_test():
-    assert cpu_tests.NEEDS_GPU.search("RuntimeError: ROCm version file not found")
-    assert not cpu_tests.NEEDS_GPU.search("No module named 'aiter.ops.typo'")
+def test_a_missing_aiter_or_gpu_excuses_a_unit_test_on_cpu():
+    assert cpu_tests.NEEDS_GPU.search("No module named 'aiter'")
+    assert cpu_tests.NEEDS_GPU.search("RuntimeError: No CUDA GPUs are available")
+    assert not cpu_tests.NEEDS_GPU.search("No module named 'sgl_amd_mono.typo'")
     assert run_model.same_failure("x tensor([1., 2.]) y", "x tensor([3.]) y")
     assert not run_model.same_failure("hash 1f", "hash 2e")
 

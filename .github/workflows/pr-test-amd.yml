@@ -219,13 +219,8 @@ jobs:
     name: test (common)
     runs-on: [self-hosted, sgl-amd-mono-mi355x]
     timeout-minutes: 1200
-    permissions:
-      contents: read
-      checks: read
     outputs:
       infra: ${{ steps.infra.outputs.infra }}
-      # failure: the CPU unit tests had failed, and the job stopped before the node
-      cpu: ${{ steps.cpu.outcome }}
     env:
       CI_IMAGE: ${{ needs.plan.outputs.image }}
       CI_PR: ${{ needs.plan.outputs.pr }}
@@ -240,16 +235,6 @@ jobs:
           path: harness
           sparse-checkout: scripts/ci
           persist-credentials: false
-
-      # cpu-tests.yml runs the unit tests on every push, in a workflow of its own.
-      # One look, no waiting: a head whose CPU unit tests already failed does not
-      # take a GPU node; any other state (passed, running, waiting for a
-      # maintainer's approval, no run) lets the job go on.
-      - name: Stop if the CPU unit tests failed
-        id: cpu
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: python3 harness/scripts/ci/cpu_result.py "$CI_PR_SHA"
 
       - name: Run on the CI node
         id: launch
@@ -313,9 +298,6 @@ jobs:
     # each job takes one of the two CI nodes.
     runs-on: [self-hosted, sgl-amd-mono-mi355x]
     timeout-minutes: 1200
-    permissions:
-      contents: read
-      checks: read
     strategy:
       fail-fast: false
       matrix:
@@ -336,15 +318,6 @@ jobs:
           path: harness
           sparse-checkout: scripts/ci
           persist-credentials: false
-
-      # cpu-tests.yml runs the unit tests on every push, in a workflow of its own.
-      # One look, no waiting: a head whose CPU unit tests already failed does not
-      # take a GPU node; any other state (passed, running, waiting for a
-      # maintainer's approval, no run) lets the job go on.
-      - name: Stop if the CPU unit tests failed
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: python3 harness/scripts/ci/cpu_result.py "$CI_PR_SHA"
 
       - name: Run on the CI node
         env:
@@ -403,7 +376,6 @@ jobs:
           PR: ${{ needs.plan.outputs.pr }}
           SHA: ${{ needs.plan.outputs.pr_sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          COMMON_CPU: ${{ needs.common.outputs.cpu }}
           COMMON: ${{ needs.common.result }}
           COMMON_INFRA: ${{ needs.common.outputs.infra }}
         run: |
@@ -412,9 +384,7 @@ jobs:
           rc=0
           # the jobs an earlier job's failure kept from starting
           not_run=""
-          if [[ "$COMMON_CPU" == failure ]]; then
-            not_run="the CPU unit tests failed on this commit (unit-tests (CPU))"
-          elif [[ "$COMMON" != success && "$COMMON_INFRA" != true ]]; then
+          if [[ "$COMMON" != success && "$COMMON_INFRA" != true ]]; then
             not_run="test (common) did not pass"
           fi
           python3 harness/scripts/ci/report.py --scope artifacts/scope/scope.json --results results \
