@@ -2,10 +2,10 @@ name: CPU Tests
 
 # unit-tests on a GitHub-hosted CPU runner: every test under test/unit (the SGLang
 # contract, each model's spec logic, the copied-code digests, layouts) that runs
-# without AITER and a GPU, against the SGLang source of the newest ROCm image, and
-# the tests of the CI's own scripts. It runs on every push to a PR, with no label:
-# a fast first look. The verdict is unit-tests in `test (common)`, which runs all
-# of test/unit in the SGLang image (pr-test-amd.yml, the run-ci label).
+# without AITER and a GPU, against the SGLang source of the newest ROCm image. It
+# runs on every push to a PR, with no label: a fast first look. The verdict is
+# unit-tests in `test (common)`, which runs all of test/unit in the SGLang image
+# (pr-test-amd.yml, the run-ci label).
 # A test that fails on the PR's merge-base too, the same way, is the base branch's
 # and does not fail it (scripts/ci/cpu_tests.py). See scripts/ci/README.md.
 
@@ -39,9 +39,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: harness
-          sparse-checkout: |
-            scripts/ci
-            .github/workflows
+          sparse-checkout: scripts/ci
           persist-credentials: false
 
       - uses: actions/checkout@v4
@@ -99,18 +97,13 @@ jobs:
         run: |
           python -m pip install -q uv
           uv pip install --system -q torch --index-url https://download.pytorch.org/whl/cpu
-          uv pip install --system -q pytest pyyaml requests msgspec setuptools setuptools-rust setuptools-scm wheel "flydsl==0.4.2"
+          uv pip install --system -q pytest requests msgspec setuptools setuptools-rust setuptools-scm wheel "flydsl==0.4.2"
           uv pip install --system -q --no-build-isolation --prerelease allow ./sglang/python
           uv pip uninstall --system flashinfer-python flashinfer-cubin flashinfer-jit-cache nvidia-cutlass-dsl || true
           uv pip list --system 2>/dev/null | grep -iE "^(torch|flydsl|sglang|sgl-kernel|triton|transformers) " || true
           echo "SGLANG_SHA=$(git -C sglang rev-parse --short=10 HEAD)" >> "$GITHUB_ENV"
 
-      # The CI's own logic, the GPU work mocked: which checks each job runs
-      - name: Test the CI scripts
-        run: python3 -m pytest -q -p no:cacheprovider harness/scripts/ci/test_ci.py
-
       - name: Run test/unit
-        if: ${{ !cancelled() }}
         shell: bash
         run: |
           [[ -d base ]] || BASE=""

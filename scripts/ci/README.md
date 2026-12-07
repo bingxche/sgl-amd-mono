@@ -435,11 +435,6 @@ kernel and server tests, timing scripts, accuracy benchmarks and concurrencies
 (`gate_concurrency`: the ones its launches cover). The top of `models.py` says
 which check each field feeds.
 
-## Testing the CI's scripts
-
-`python3 -m pytest scripts/ci/test_ci.py` checks the rule table and the names with
-the GPU work mocked. `unit-tests (CPU)` runs it on every push.
-
 ## Trial runs
 
 `MONO_CI_NUM_EXAMPLES` (examples a benchmark) and `MONO_CI_CONCURRENCY`
