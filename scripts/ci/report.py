@@ -642,15 +642,10 @@ def main():
         # (a result names its run; a run without one is the nightly)
         run = next((r["mode"] for _, r, _ in jobs if r.get("mode")), "nightly")
         notes = []
-        if not any(
-            n in r.get("checks", {})
-            for _, r, _ in jobs
-            for n in ("server-speed", "server-accuracy")
-        ):
+        if not any("server-speed" in r.get("checks", {}) for _, r, _ in jobs):
             notes = [
-                "The nightly does not run `server-speed` or `server-accuracy`. Those "
-                "run on every PR that changes a model, and on main every Saturday "
-                "(the weekly run).",
+                "The nightly does not run `server-speed`. It runs on every PR that "
+                "changes a model, and on main every Saturday (the weekly run).",
                 "",
             ]
         overall, text = report(

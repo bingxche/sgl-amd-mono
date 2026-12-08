@@ -37,7 +37,7 @@ after, on that commit: `image-baked-mono-unit-tests` (in `common`) and
 | PR: only the model's tests changed | | ✓ | ✓ | ✓ | ✓ | | |
 | PR: shared code changed, or code of more than 3 models | | ✓ | ✓ | ✓ | ✓ | | ✓ |
 | PR: the model's own code changed | | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| nightly | | ✓ | ✓ | ✓ | ✓ | | |
+| nightly | | ✓ | ✓ | ✓ | ✓ | ✓ (GSM8K) | |
 | weekly | | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 
 - `common` runs the same two checks in the PR test, the nightly and the weekly: all
@@ -89,9 +89,10 @@ Nightly CI                   main + the newest SGLang image; a failed check stop
      ├─ server-startup
      ├─ server-tests ................... test/e2e/test_<model>_server.py
      ├─ kernel-tests ................... test/kernels/test_<model>_*.py
-     └─ kernel-speed
+     ├─ kernel-speed
+     └─ server-accuracy ................ GSM8K, monokernels on, against the monokernel-off reference
 
-Weekly CI (Saturdays) = nightly + the models marked weekly + server-speed + server-accuracy
+Weekly CI (Saturdays) = nightly + the models marked weekly + server-speed + every benchmark, on and off
 ```
 
 | Test folder | Check | Job |
@@ -120,12 +121,13 @@ Weekly CI (Saturdays) = nightly + the models marked weekly + server-speed + serv
   `image` pins the SGLang image.
 - **Nightly**: Sunday to Friday, on main and the newest SGLang ROCm image: `common`
   and the models marked `nightly` in `models.py` (DeepSeek-V4.1-Flash, GLM-5.3,
-  Qwen3.8-Flash-Next). It does not run `server-speed` or `server-accuracy`:
-  those run on every PR that changes a model, so between PRs only the SGLang image
-  changes, and the other checks catch that the day it does. Run by hand, `models` picks the models
+  Qwen3.8-Flash-Next). Its `server-accuracy` runs GSM8K with the monokernels on
+  against the monokernel-off reference, which catches a loss from a PR that ran no
+  `server-accuracy` (more than 3 changed model packages) or from a new image the
+  day it lands. It does not run `server-speed`: that runs on every PR that changes
+  a model, and in the weekly run. Run by hand, `models` picks the models
   (list `common` for `image-baked-mono-unit-tests`, `unit-tests` and the common
-  `kernel-tests`), and `speed` and
-  `accuracy` add those two checks. A run from a branch other than `main`, unless
+  `kernel-tests`), and `speed` adds `server-speed`. A run from a branch other than `main`, unless
   `weekly` is ticked, has its own concurrency group: it waits for the runners, never cancels a scheduled
   nightly waiting to start, nor is cancelled by one.
 - **Weekly**: Saturdays, the nightly's models and those marked `weekly`
@@ -375,10 +377,10 @@ serves the model, its server with the monokernels on. A change in SGLang that th
 image's commit does not follow, such as a field added to an op, fails them the day
 the image picks it up.
 
-The nightly and weekly fail the same way on their checks. A nightly dispatched
-with `accuracy` holds each on score to the model's `baseline` in `models.py`:
-GSM8K below it fails, the other benchmarks warn. A benchmark without a baseline is
-compared with the monokernel-off reference instead. Each weekly report suggests
+The nightly and weekly fail the same way on their checks. The nightly holds the
+GSM8K on score to the model's `baseline` in `models.py` (below it fails); a model
+without one is compared with the monokernel-off reference question by question,
+as in the PR test. Each weekly report suggests
 baselines (the off score less the benchmark's margin) to copy into `models.py`.
 The weekly run gates on GSM8K's on and off test like the PR test; in the weekly,
 GPQA, AIME26 and MMMU-Pro have too few questions to gate on (GPQA gates only in a

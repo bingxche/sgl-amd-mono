@@ -87,7 +87,8 @@ def checks_for(
     model: str, run: str = "pr", speed: bool = False, accuracy: bool = False
 ):
     """The checks a job runs, in order. ``run``: pr, nightly or weekly. ``speed``
-    and ``accuracy`` add server-speed and server-accuracy; the weekly run has both.
+    and ``accuracy`` add server-speed and server-accuracy in a PR; the nightly has
+    server-accuracy (GSM8K), the weekly run both.
     The nightly and weekly start with the sgl-amd-mono baked into the SGLang image."""
     main = run != "pr"
     if model == "common":
@@ -101,7 +102,7 @@ def checks_for(
         "kernel-tests",
         "kernel-speed",
     ]
-    if accuracy or run == "weekly":
+    if accuracy or main:
         checks.append("server-accuracy")
     if speed or run == "weekly":
         checks.append("server-speed")
@@ -126,10 +127,9 @@ ISL, OSL, RANGE_RATIO, PROMPTS_PER_SLOT = 8192, 1024, 0.8, 10
 # the same build and server recipe. GSM8K (all 1319 questions) gates: the two runs
 # are compared question by question (exact McNemar test), and a significant loss
 # with the monokernels on fails. The others have too few questions to gate on;
-# a score more than ``warn`` below the off run's is a warning. A PR runs GSM8K
-# (and GPQA with the `run-ci-extra` label); a nightly dispatched with `accuracy`
-# runs a model's benchmarks but the ``weekly`` ones, and the weekly run (Saturdays)
-# runs all of them. AIME26 x4 is the costliest (~23K tokens an answer).
+# a score more than ``warn`` below the off run's is a warning. A PR and the nightly
+# run GSM8K (a PR GPQA too with the `run-ci-extra` label), and the weekly run
+# (Saturdays) runs all of them. AIME26 x4 is the costliest (~23K tokens an answer).
 EVALS = {
     # max tokens: room for a thinking model's whole answer. Repeats are explicit:
     # sgl-eval's own defaults are 8 for GPQA and 16 for AIME.
@@ -138,7 +138,6 @@ EVALS = {
     "aime26": {
         "args": ["--max-tokens", "65536", "--n-repeats", "4"],
         "warn": 0.03,
-        "weekly": True,
     },
     # vision models only
     "mmmu_pro": {"args": ["--max-tokens", "8192", "--n-repeats", "1"], "warn": 0.03},
@@ -158,21 +157,15 @@ BASELINE_MARGIN = {"gsm8k": 0.015, "gpqa": 0.05, "aime26": 0.03, "mmmu_pro": 0.0
 TEXT_EVALS = ["gsm8k", "gpqa", "aime26"]
 
 
-def weekly_eval(model: dict, name: str) -> bool:
-    """Whether benchmark ``name`` of ``model`` runs only in the weekly run: a
-    ``weekly`` benchmark, or one the model's ``weekly_evals`` lists (a benchmark
-    too slow for the nightly at the model's concurrency)."""
-    return bool(EVALS[name].get("weekly")) or name in model.get("weekly_evals", ())
-
-
 def evals_for(model: dict, run: str, extra: bool = False):
     """The benchmarks server-accuracy runs for ``model``: GSM8K in a PR (GPQA too
-    with ``extra``, the run-ci-extra label), all but the weekly ones in the nightly,
-    all of them in the weekly run."""
+    with ``extra``, the run-ci-extra label) and in the nightly, all of them in the
+    weekly run."""
     names = model.get("evals", [])
-    if run == "pr":
-        return [e for e in PR_EVALS + (EXTRA_EVALS if extra else []) if e in names]
-    return [e for e in names if run == "weekly" or not weekly_eval(model, e)]
+    if run == "weekly":
+        return names
+    extra = extra and run == "pr"
+    return [e for e in PR_EVALS + (EXTRA_EVALS if extra else []) if e in names]
 
 
 # One-sided significance level of the GSM8K test.
@@ -375,9 +368,6 @@ MODELS = {
             "torchrun --nproc-per-node 8 test/kernels/kimi_k3/time_k2.py --rows 8 --flush 1024"
         ],
         "evals": TEXT_EVALS + ["mmmu_pro"],
-        # one request at a time, MMMU-Pro takes ~8 h and held a CI node for most of
-        # the nightly; it runs in the weekly run only
-        "weekly_evals": ["mmmu_pro"],
         # the recipe runs one request a step (DSpark verify steps of 8 rows)
         "concurrency": [1],
         "gate_concurrency": [1],
@@ -547,7 +537,7 @@ if __name__ == "__main__":
     # `python3 models.py checkpoints`: every supported checkpoint, one a line
     elif sys.argv[1:] == ["checkpoints"]:
         print("\n".join(CHECKPOINTS))
-    # `python3 models.py nightly|weekly [--models a,b] [--speed] [--accuracy]`: the
+    # `python3 models.py nightly|weekly [--models a,b] [--speed]`: the
     # run's matrix, as JSON: [{model, checks}], the checks comma-separated. Without
     # --models: `common`, the models marked ``nightly`` and, in the weekly run,
     # those marked ``weekly``.
@@ -559,7 +549,6 @@ if __name__ == "__main__":
         ap.add_argument("run")
         ap.add_argument("--models", default="")
         ap.add_argument("--speed", action="store_true")
-        ap.add_argument("--accuracy", action="store_true")
         a = ap.parse_args()
         keys = [k.strip() for k in a.models.split(",") if k.strip()]
         unknown = [k for k in keys if k not in MODELS and k != "common"]
@@ -571,12 +560,12 @@ if __name__ == "__main__":
             if m.get("nightly") or (a.run == "weekly" and m.get("weekly"))
         ]
         matrix = [
-            {"model": k, "checks": ",".join(checks_for(k, a.run, a.speed, a.accuracy))}
+            {"model": k, "checks": ",".join(checks_for(k, a.run, a.speed))}
             for k in keys
         ]
         print(json.dumps(matrix))
     else:
         sys.exit(
             "usage: models.py paths MODEL | checkpoints"
-            " | nightly|weekly [--models a,b] [--speed] [--accuracy]"
+            " | nightly|weekly [--models a,b] [--speed]"
         )
