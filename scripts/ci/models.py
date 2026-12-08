@@ -111,12 +111,12 @@ def checks_for(
 # Paths whose change runs every model.
 SHARED_PATHS = ("sgl_amd_mono/common/", "sgl_amd_mono/__init__.py", "pyproject.toml")
 
-# A PR whose own package code changes in more models than this (a refactor or an
+# A PR whose code changes in more model packages (sgl_amd_mono/<pkg>/) than this (a refactor or an
 # API move across packages) runs them as a shared-code change does: server-speed,
 # no server-accuracy, whose benchmarks on every model would hold the two GPU
 # runners for most of a day. A maintainer can dispatch the PR test with `models`
 # to run server-accuracy on a PR.
-MAX_MODELS_MEASURED = 3
+MAX_PACKAGES_MEASURED = 3
 
 # The fixed-length speed test (InferenceX's): random prompts of 8k +/- 20% tokens
 # in, 1k +/- 20% out, 10 prompts a concurrency slot.
