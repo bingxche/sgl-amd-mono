@@ -35,7 +35,7 @@ after, on that commit: `image-baked-mono-unit-tests` (in `common`) and
 | `unit-tests (CPU)`, every push | ✓ | | | | | | |
 | `common`, in every run | ✓ | ✓ | | | | | |
 | PR: only the model's tests changed | | ✓ | ✓ | ✓ | ✓ | | |
-| PR: shared code changed | | ✓ | ✓ | ✓ | ✓ | | ✓ |
+| PR: shared code changed, or code of more than 3 models | | ✓ | ✓ | ✓ | ✓ | | ✓ |
 | PR: the model's own code changed | | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | nightly | | ✓ | ✓ | ✓ | ✓ | | |
 | weekly | | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
@@ -280,6 +280,11 @@ warn. A dispatch with
 - a change to `sgl_amd_mono/common/`, `sgl_amd_mono/__init__.py` or
   `pyproject.toml` runs every model, with `server-speed` and no
   `server-accuracy` (a model whose own code also changed keeps every check);
+- so does each model of a PR whose package code is served by more than
+  `MAX_MODELS_MEASURED` (3) of the PR test's entries, such as a refactor or an API
+  move across packages (`sgl_amd_mono/glm53/` alone serves three: `glm53`,
+  `glm52_mxfp4`, `glm53_mxfp4_tp2`): `server-accuracy` on every model would hold both GPU runners for most
+  of a day. To run it on such a PR anyway, run the workflow by hand with `models`;
 - a model whose tests changed (`test/...`) but not its package code runs neither:
   the served kernels are the base branch's;
 - every PR runs `common`, before any model.
