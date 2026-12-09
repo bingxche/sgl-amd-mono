@@ -230,6 +230,7 @@ class Run:
             f"python3 -m pytest -v -rA --junitxml={xml} {k}" + " ".join(files),
             log,
             cwd=src,
+            env={"MONO_CI_LOG_PREFIX": f"{self.logs / log}-"},
             timeout=timeout,
         )
         counts = {"passed": 0, "failed": 0, "skipped": 0, "rc": rc}
