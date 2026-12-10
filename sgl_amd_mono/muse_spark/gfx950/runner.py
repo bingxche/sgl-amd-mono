@@ -940,7 +940,7 @@ class MuseMonoRunner:
                 )
                 _run_compiled(launch,
                     _ptr(self.xin), _ptr(self.ids), _ptr(w13), _ptr(s13), _ptr(w2), _ptr(s2), pb.local,
-                    _ptr(pb.addresses), self.rank, _ptr(self.epoch), i, torch.cuda.current_stream(),
+                    _ptr(pb.addresses), self.rank, _ptr(self.epoch), i, 0, torch.cuda.current_stream(),
                 )  # fmt: skip
                 np_ = rows * TOP_K
                 ys = (
